@@ -10,7 +10,7 @@ cmake_minimum_required (VERSION 3.19 FATAL_ERROR)
 
 find_package(cetmodules 3.16.00 REQUIRED)
 
-project(otsdaq-utilities-web VERSION 3.11.00 LANGUAGES NONE)
+project(otsdaq-utilities-web VERSION 1.00.00 LANGUAGES NONE)
 
 set(otsdaq_utilities_web_NOARCH TRUE)
 
