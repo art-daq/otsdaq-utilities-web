@@ -783,6 +783,12 @@
 					_areaEls[i].style.width = (w - _MARGIN*2) + "px";
 				}
 
+				//entry bodies carry a fixed pixel width set when drawn or toggled; refresh them to the new header width
+				var entryBodyWidth = currentCategoryHeader.offsetWidth - 130;
+				var entryBodies = document.getElementsByClassName("Logbook-entryBody");
+				for(var i=0;i<entryBodies.length;++i)
+					entryBodies[i].style.width = entryBodyWidth + "px";
+
 				redrawExpandButtons();
 			} //end redrawLogbook()
 
