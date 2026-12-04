@@ -1179,6 +1179,19 @@
 					displayCategories();
 				}
 
+				//new entries are posted to the active category, so show it above the subject
+				var activeCategory = DesktopContent.getXMLValue(req,"active_category");
+				newPostCategory.innerHTML = (activeCategory && activeCategory != "")?
+					("New entries post to category: <b>" + activeCategory + "</b>"):
+					"No active category set for new entries.";
+
+				//with no preselects the server shows the active category, so show it selected in the filter too
+				if(!preselectsArr || !preselectsArr.length)
+				{
+					if(activeCategory && activeCategory != "")
+						preselectsArr = [activeCategory];
+				}
+
 				initCategoryFilter(preselectsArr);
 
 				if(DesktopContent._windowMessagingInactive) //assume in standalone mode and no user credential for log entry, so just provide link
@@ -1389,7 +1402,7 @@
 					tmp.setAttribute("id", "clearDiv");
 					logbookEl.appendChild(tmp);
 					var tmp = document.createElement("div");
-					tmp.innerText = "Note: If you are expecting more entries for the selected critieria, try moving the selected date back in time.";
+					tmp.innerText = "Note: If you are expecting more entries for the selected criteria, try moving the selected date back in time, or changing categories in the Category Selection Filter at the top of the page.";
 					logbookEl.appendChild(tmp);
 				}
 
@@ -1878,6 +1891,7 @@
 				Type your new Logbook entry with subject below, select a file to upload (optional),
 				and then click Preview Post.<br><br>
 
+				<div id='newPostCategory'></div>
 				<input type="text" id="newPostSubject" spellcheck="false" size='50'
 					onmouseup='if(this.value == _DEFAULT_ENTRY_INPUT_SUBJECT) this.value = "";'
 					onfocus='if(this.value == _DEFAULT_ENTRY_INPUT_SUBJECT) this.value = "";'

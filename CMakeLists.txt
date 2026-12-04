@@ -45,4 +45,9 @@ INSTALL(FILES ${CMAKE_CURRENT_BINARY_DIR}/WebGUI/js/Debug.js DESTINATION WebGUI/
 message("otsdaq_utilities_web WebGUI installed Debug.js at ${CMAKE_CURRENT_BINARY_DIR}/WebGUI/js/Debug.js")
 message("otsdaq_utilities_web WebGUI installed Debug.js at ${CMAKE_CURRENT_SOURCE_DIR}/WebGUI/js/Debug.js")
 
+# Documentation directory (to comment out if not needed DOXYGEN locally)
+if( $ENV{OTS_DOXY} MATCHES "DOIT" )
+	add_subdirectory(doc)
+endif()
+
 cet_cmake_config()
