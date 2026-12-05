@@ -1,0 +1,464 @@
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+	<title>Kafka Viewer</title>
+
+	<link href='/WebPath/css/fonts.css?family=Inconsolata:400' rel='stylesheet' type='text/css'>
+	<link href='/WebPath/css/fonts.css?family=Comfortaa:400' rel='stylesheet' type='text/css'>
+
+	<style>
+		/* light ots look: ots blue header, light page, tabs as in the Console (ConsoleTabs.css) */
+		body 				{ margin: 0; font-family: 'Comfortaa', sans-serif; font-size: 13px; background-color: rgb(240, 241, 241); color: rgb(30, 30, 30); }
+		#top 				{ position: sticky; top: 0; z-index: 2; background-color: rgb(240, 241, 241); }
+		#header 			{ padding: 8px 12px; background-color: rgb(0, 76, 151); color: white; }
+		#title 				{ font-size: 18px; margin-right: 20px; }
+		#status 			{ float: right; font-size: 12px; color: rgb(205, 220, 240); padding-top: 4px; }
+		#status.problem		{ color: rgb(255, 190, 170); font-weight: bold; }
+		#tabs 				{ padding: 8px 12px 0 12px; border-bottom: 2px solid rgb(0, 76, 151); }
+		.tab 				{ display: inline-block; padding: 7px 12px; margin-right: 4px; cursor: pointer; border-radius: 5px 5px 0 0;
+							  background-color: #cadae8; color: rgb(90, 90, 90); font-weight: bold; }
+		.tab:hover 			{ background-color: #ddd; }
+		.tab.selected 		{ background-color: rgb(0, 76, 151); color: white; }
+		.tab.missing 		{ color: rgb(150, 150, 150); font-weight: normal; font-style: italic; }
+		.tab .count 		{ font-weight: normal; font-size: 11px; margin-left: 4px; }
+		.tab .new 			{ display: inline-block; font-size: 11px; margin-left: 5px; padding: 1px 6px; border-radius: 8px; background-color: rgb(200, 60, 40); color: white; }
+		#controls 			{ padding: 8px 12px 4px 12px; }
+		#controls label 	{ margin-right: 14px; cursor: pointer; }
+		#controls input[type=text] { width: 260px; font: inherit; padding: 3px 5px; border: 1px solid rgb(150, 150, 150); border-radius: 3px; background-color: white; }
+		#summary 			{ padding: 2px 12px 6px 12px; font-size: 12px; color: rgb(90, 90, 90); }
+		#summary.problem 	{ color: rgb(180, 40, 20); }
+
+		table 				{ border-collapse: collapse; width: 100%; background-color: white; }
+		th 					{ position: sticky; top: var(--top-height, 0px); z-index: 1; text-align: left; padding: 5px 8px; background-color: #cadae8; color: rgb(40, 40, 40); font-weight: bold; }
+		td 					{ padding: 3px 8px; vertical-align: top; border-bottom: 1px solid rgb(225, 228, 232); font-family: 'Inconsolata', monospace; font-size: 14px; }
+		tr.recordRow 		{ cursor: pointer; }
+		tr.recordRow:hover td { background-color: rgb(232, 240, 250); }
+		tr.recordRow.open td { background-color: rgb(220, 232, 247); border-bottom: none; }
+		td.nowrap 			{ white-space: nowrap; }
+		td.msg 				{ white-space: pre-wrap; word-break: break-word; }
+		td.msg .more 		{ color: rgb(120, 120, 120); }
+		tr.detailRow td 	{ background-color: rgb(246, 249, 253); padding: 6px 8px 10px 30px; }
+		.detail 			{ display: grid; grid-template-columns: max-content 1fr; column-gap: 14px; row-gap: 2px; }
+		.detail .name 		{ color: rgb(0, 76, 151); white-space: nowrap; }
+		.detail .value 		{ white-space: pre-wrap; word-break: break-word; }
+
+		/* type (or console level) of a record. Note: agents are writers outside of ots, so they stand out */
+		.kind 				{ display: inline-block; padding: 0 7px; border-radius: 3px; background-color: rgb(225, 228, 232); color: rgb(40, 40, 40); }
+		.kind-bad 			{ background-color: rgb(205, 55, 40); color: white; }
+		.kind-warn 			{ background-color: rgb(245, 180, 50); color: rgb(40, 25, 0); }
+		.kind-action 		{ background-color: rgb(60, 130, 200); color: white; }
+		.kind-agent 		{ background-color: rgb(120, 80, 180); color: white; }
+		.kind-invalid 		{ background-color: rgb(110, 110, 110); color: white; }
+	</style>
+
+	<script type="text/JavaScript" src="/WebPath/js/Globals.js"></script>
+	<script type="text/JavaScript" src="/WebPath/js/Debug.js"></script>
+	<script type="text/JavaScript" src="/WebPath/js/DesktopContent.js"></script>
+
+	<script>
+
+	//	Kafka Viewer page:
+	//
+	//		Shows the most recent records of the ots Kafka topics, one tab for each topic:
+	//			Errors			:= what came back to a user as an error, e.g. a failed request or state machine transition (OtsError)
+	//			Actions			:= what users did, e.g. the buttons pressed and the state machine transitions (OtsActions)
+	//			System Messages	:= the system messages given to the users (OtsSystemMessages)
+	//			Console			:= the warnings and errors of the Console, of ots and artdaq processes (OtsConsole)
+	//			Agents			:= what other writers (e.g. AI agents) publish in the same record format (OtsAgents)
+	//
+	//		A record is a JSON object with (at least) the fields v, time, type, source and message, and
+	//		the instance fields subsystem and area, to say which ots it is about. All ots instances
+	//		write to the same topics, so the records can be filtered to this subsystem and this area.
+	//		Click on a record to see all of its fields.
+	//
+	//		This page is read-only: nothing is ever written to Kafka.
+	//
+	//		This page follows the Alarms page (KafkaAlarms.html) written by Antonio Gioiosa: the polling,
+	//		the response handling and the table building are his, and so is the Kafka reading on the
+	//		server side (see OtsKafkaReader.h and KafkaAlarmReader.h in otsdaq-utilities).
+	//
+	//		The requests are handled by a Console Supervisor, so this page must be opened with
+	//		its urn parameter, e.g. /WebPath/html/KafkaViewer.html?urn=260
+	//
+	//	Functions:
+	//		init()
+	//		selectTab(topic)
+	//		poll()
+	//		getResponse(req, errStr)
+	//		recordsHandler(req, reqParam, errStr)
+	//		showTabs(json)
+	//		addRecordRows(body, entry)
+	//		toggleRecord(offset)
+	//		showRecords()
+
+	var REFRESH_PERIOD_MS 	= 3000;
+	var MAX_ROWS 			= 500;
+	var MAX_MESSAGE_CHARS 	= 400; //of the message shown in the table, the full message is in the record details
+
+	var _topic 				= ""; //selected Kafka topic
+	var _pollTimer 			= 0;
+	var _requestPending 	= false;
+	var _thisSubsystem 		= "", _thisArea = ""; //instance fields of the ots serving this page
+	var _seenOffsets 		= {}; //map of topic to the last offset the user has seen, for the count of new records on the tabs
+	var _openRecords 		= {}; //map of topic to map of offset to true, for the records with details shown
+	var _records 			= []; //records of the last response, as shown
+	var _shownState 		= ""; //query and last offset of the table shown, to only rebuild the table on change
+
+	//=====================================================================================
+	//init ~~
+	//	init called once body has loaded
+	function init()
+	{
+		Debug.log("Kafka Viewer init");
+
+		//keep the column headers right below the top part, which changes height (e.g., when the tabs wrap)
+		var topEl = document.getElementById("top");
+		function setTopHeight() { document.documentElement.style.setProperty("--top-height", topEl.offsetHeight + "px"); }
+		if(window.ResizeObserver) (new ResizeObserver(setTopHeight)).observe(topEl);
+		window.addEventListener("resize", setTopHeight);
+		setTopHeight();
+
+		poll(); //the first response gives the topics, and the first one is selected
+	} //end init()
+
+	//=====================================================================================
+	//selectTab ~~
+	function selectTab(topic)
+	{
+		_topic = topic;
+		_shownState = "";
+		_records = [];
+		showRecords();
+		var tabs = document.getElementsByClassName("tab");
+		for(var i = 0; i < tabs.length; ++i)
+			tabs[i].classList.toggle("selected", tabs[i].getAttribute("data-topic") == topic);
+		poll();
+	} //end selectTab()
+
+	//=====================================================================================
+	//poll ~~
+	//	Requests the records of the selected topic, and schedules the next poll
+	function poll()
+	{
+		window.clearTimeout(_pollTimer);
+		_pollTimer = window.setTimeout(poll, REFRESH_PERIOD_MS);
+
+		if(_requestPending) return;
+		if(document.getElementById("pause").checked) return;
+		_requestPending = true;
+
+		var query = "topic=" + encodeURIComponent(_topic) +
+			"&filter=" + encodeURIComponent(document.getElementById("filter").value) +
+			"&subsystem=" + encodeURIComponent(document.getElementById("onlySubsystem").checked ? _thisSubsystem : "") +
+			"&area=" + encodeURIComponent(document.getElementById("onlyArea").checked ? _thisArea : "");
+
+		DesktopContent.XMLHttpRequest("Request?RequestType=GetKafkaRecords",
+			query + "&maxRows=" + MAX_ROWS,
+			recordsHandler, {topic: _topic, query: query} /*reqParam*/, 0 /*progressHandler*/,
+			true /*callHandlerOnErr*/, true /*doNotShowLoadingOverlay*/);
+	} //end poll()
+
+	//=====================================================================================
+	//getResponse ~~
+	//	returns the JSON object of the response, or undefined on error (after showing status)
+	function getResponse(req, errStr)
+	{
+		_requestPending = false;
+
+		var err = DesktopContent.getXMLValue(req, "Error");
+		if(err && err != "")
+			errStr = (errStr ? errStr + "\n" : "") + err;
+		var json;
+		if(!errStr)
+		{
+			try { json = JSON.parse(decodeURIComponent(DesktopContent.getXMLValue(req, "JSON"))); }
+			catch(e) { errStr = "Illegal response from server: " + e; }
+		}
+
+		var statusEl = document.getElementById("status");
+		if(errStr)
+		{
+			statusEl.className = "problem";
+			statusEl.textContent = "Request failed at " + (new Date()).toLocaleTimeString() + ": " + errStr;
+			return undefined;
+		}
+
+		_thisSubsystem = DesktopContent.getXMLValue(req, "thisSubsystem") || "";
+		_thisArea = DesktopContent.getXMLValue(req, "thisArea") || "";
+		document.getElementById("onlySubsystemName").textContent = _thisSubsystem;
+		document.getElementById("onlyAreaName").textContent = _thisArea;
+		document.getElementById("onlySubsystemLabel").style.display = _thisSubsystem ? "" : "none";
+		document.getElementById("onlyAreaLabel").style.display = _thisArea ? "" : "none";
+
+		if(!json.enabled)
+		{
+			statusEl.className = "problem";
+			statusEl.textContent = "Reading from Kafka is disabled: " + json.disabledReason;
+			return json;
+		}
+
+		//only report a Kafka error if recent
+		var kafkaProblem = json.lastKafkaError && json.serverTime - json.lastKafkaErrorTime < 60;
+		statusEl.className = kafkaProblem ? "problem" : "";
+		statusEl.textContent = "Kafka " + json.brokers + " - updated " +
+			(new Date(json.serverTime * 1000)).toLocaleTimeString() +
+			(kafkaProblem ? " - " + json.lastKafkaError : "");
+		return json;
+	} //end getResponse()
+
+	//=====================================================================================
+	function getTimeString(seconds)
+	{
+		if(!seconds) return "";
+		var d = new Date(seconds * 1000);
+		function pad(n) { return (n < 10 ? "0" : "") + n; }
+		return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
+			pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+	} //end getTimeString()
+
+	//=====================================================================================
+	//addCell ~~
+	//	Note: always use textContent, since the text comes from outside of ots
+	function addCell(row, text, className)
+	{
+		var cell = row.insertCell(-1);
+		cell.textContent = (text === undefined || text === null) ? "" : text;
+		if(className) cell.className = className;
+		return cell;
+	} //end addCell()
+
+	//=====================================================================================
+	//getValueString ~~
+	//	returns a record field as text, e.g. for the nested parameters of a request
+	function getValueString(value)
+	{
+		if(value === undefined || value === null) return "";
+		if(typeof value == "object") return JSON.stringify(value, null, 2);
+		return String(value);
+	} //end getValueString()
+
+	//=====================================================================================
+	//addKindCell ~~
+	//	The kind is the console level if there is one (Console records), else the record type
+	function addKindCell(row, record, topic)
+	{
+		var cell = row.insertCell(-1);
+		cell.className = "nowrap";
+		var kind = getValueString(record.level || record.type);
+		if(!kind) return cell;
+
+		var lower = kind.toLowerCase();
+		var className = "";
+		if(record.type == "invalid") className = "kind-invalid";
+		else if(lower.indexOf("error") >= 0 || lower == "severe") className = "kind-bad";
+		else if(lower.indexOf("warn") >= 0) className = "kind-warn";
+		else if(record.type == "request" || record.type == "transition" || record.type == "logbook") className = "kind-action";
+		else if(topic == "OtsAgents") className = "kind-agent";
+
+		var el = cell.appendChild(document.createElement("span"));
+		el.className = "kind " + className;
+		el.textContent = kind;
+		return cell;
+	} //end addKindCell()
+
+	//=====================================================================================
+	//showTabs ~~
+	//	One tab for each topic, with the count of cached records and of the records
+	//	that arrived since the user last looked at the tab
+	function showTabs(json)
+	{
+		if(!json.topics) return;
+		if(_topic == "" && json.topics.length)
+		{
+			_topic = json.topics[0].name;
+			_shownState = "";
+			window.setTimeout(poll, 0); //get the records of the first topic right away
+		}
+
+		var tabsEl = document.createElement("div");
+		tabsEl.id = "tabs";
+		for(var i = 0; i < json.topics.length; ++i)
+		{
+			var topic = json.topics[i];
+			var missing = topic.error && !topic.cachedCount;
+
+			//Note: nothing is new until the topic is loaded, i.e. the records from before this page are not counted
+			if(topic.loaded && (_seenOffsets[topic.name] === undefined || topic.name == _topic))
+				_seenOffsets[topic.name] = topic.lastOffset; //the first response, or the tab shown
+			var newCount = _seenOffsets[topic.name] === undefined ? 0 : topic.lastOffset - _seenOffsets[topic.name];
+
+			var tab = tabsEl.appendChild(document.createElement("span"));
+			tab.className = "tab" + (topic.name == _topic ? " selected" : "") + (missing ? " missing" : "");
+			tab.setAttribute("data-topic", topic.name);
+			tab.title = "Kafka topic " + topic.name + (topic.error ? " - " + topic.error : "");
+			tab.onclick = (function(name) { return function() { selectTab(name); }; })(topic.name);
+			tab.appendChild(document.createTextNode(topic.label));
+			var count = tab.appendChild(document.createElement("span"));
+			count.className = "count";
+			count.textContent = missing ? "(no topic)" : (!topic.loaded ? "(loading)" : "(" + topic.cachedCount + ")");
+			if(newCount > 0)
+			{
+				var newEl = tab.appendChild(document.createElement("span"));
+				newEl.className = "new";
+				newEl.textContent = "+" + newCount;
+				newEl.title = newCount + " new record(s) since this tab was last shown";
+			}
+		}
+		var oldTabs = document.getElementById("tabs");
+		oldTabs.parentNode.replaceChild(tabsEl, oldTabs);
+	} //end showTabs()
+
+	//=====================================================================================
+	//addRecordRows ~~
+	//	Adds the row of one record, and the row with all its fields if the record is open
+	function addRecordRows(body, entry, topic)
+	{
+		var record = entry.record;
+		var open = _openRecords[topic] && _openRecords[topic][entry.offset];
+
+		var row = body.insertRow(-1);
+		row.className = "recordRow" + (open ? " open" : "");
+		row.onclick = (function(offset) { return function() {
+				if(String(window.getSelection())) return; //the user is selecting text, not clicking
+				toggleRecord(offset);
+			}; })(entry.offset);
+
+		addCell(row, getTimeString(record.time || entry.kafkaTime), "nowrap");
+		addKindCell(row, record, topic);
+		addCell(row, getValueString(record.subsystem), "nowrap").title = "gateway " + getValueString(record.gateway);
+		addCell(row, getValueString(record.area), "nowrap");
+		addCell(row, getValueString(record.source || record.application || record.category), "nowrap").title =
+			"host " + getValueString(record.host) + ", pid " + getValueString(record.pid);
+		addCell(row, getValueString(record.user), "nowrap");
+
+		var message = getValueString(record.message);
+		if(message == "" && record.type == "transition") //e.g. "Configure from Halted"
+			message = getValueString(record.command) + " from " + getValueString(record.fromState);
+		var msgCell = addCell(row, message.length > MAX_MESSAGE_CHARS ? message.substr(0, MAX_MESSAGE_CHARS) : message, "msg");
+		if(message.length > MAX_MESSAGE_CHARS)
+		{
+			var more = msgCell.appendChild(document.createElement("span"));
+			more.className = "more";
+			more.textContent = " ... (" + (message.length - MAX_MESSAGE_CHARS) + " more characters, click to see all)";
+		}
+
+		if(!open) return;
+
+		var detailRow = body.insertRow(-1);
+		detailRow.className = "detailRow";
+		var detailCell = detailRow.insertCell(-1);
+		detailCell.colSpan = 7;
+		var detail = detailCell.appendChild(document.createElement("div"));
+		detail.className = "detail";
+		function addField(name, value)
+		{
+			var nameEl = detail.appendChild(document.createElement("span"));
+			nameEl.className = "name";
+			nameEl.textContent = name;
+			var valueEl = detail.appendChild(document.createElement("span"));
+			valueEl.className = "value";
+			valueEl.textContent = getValueString(value);
+		}
+		//the record fields in the order they were written, the message last
+		for(var name in record)
+			if(name != "message")
+				addField(name, record[name]);
+		addField("message", record.message);
+		addField("(Kafka)", "topic " + topic + ", offset " + entry.offset + ", key '" + entry.key + "', written " + getTimeString(entry.kafkaTime));
+	} //end addRecordRows()
+
+	//=====================================================================================
+	//toggleRecord ~~
+	//	Shows or hides all the fields of the record
+	function toggleRecord(offset)
+	{
+		if(!_openRecords[_topic]) _openRecords[_topic] = {};
+		if(_openRecords[_topic][offset])
+			delete _openRecords[_topic][offset];
+		else
+			_openRecords[_topic][offset] = true;
+		showRecords(); //from the last response, so that it works also when paused
+	} //end toggleRecord()
+
+	//=====================================================================================
+	//showRecords ~~
+	//	Builds the table from the records of the last response
+	function showRecords()
+	{
+		var body = document.createElement("tbody");
+		body.id = "tableBody";
+		for(var i = 0; i < _records.length; ++i)
+			addRecordRows(body, _records[i], _topic);
+		var oldBody = document.getElementById("tableBody");
+		oldBody.parentNode.replaceChild(body, oldBody);
+	} //end showRecords()
+
+	//=====================================================================================
+	function recordsHandler(req, reqParam, errStr)
+	{
+		var json = getResponse(req, errStr);
+		if(!json) return;
+
+		showTabs(json);
+		if(reqParam.topic != _topic) return; //the user changed tab in the meantime
+
+		var topicInfo;
+		for(var i = 0; json.topics && i < json.topics.length; ++i)
+			if(json.topics[i].name == _topic)
+				topicInfo = json.topics[i];
+
+		var summaryEl = document.getElementById("summary");
+		summaryEl.className = "";
+		if(!json.enabled)
+			summaryEl.textContent = "";
+		else if(!topicInfo)
+			summaryEl.textContent = "";
+		else if(topicInfo.error && !topicInfo.cachedCount)
+		{
+			summaryEl.className = "problem";
+			summaryEl.textContent = "Topic " + _topic + " could not be read: " + topicInfo.error;
+		}
+		else if(!topicInfo.loaded)
+			summaryEl.textContent = "Loading topic " + _topic + "...";
+		else
+			summaryEl.textContent = "Showing " + json.records.length + " of " + json.matchedCount + " matching record(s), of the last " +
+				topicInfo.cachedCount + " in topic " + _topic + ", newest first. Click on a record to see all of its fields.";
+
+		//only rebuild the table on change, so that the user can select text
+		var state = reqParam.query + "|" + (topicInfo ? topicInfo.lastOffset + "|" + topicInfo.cachedCount : "") + "|" + json.records.length;
+		if(state == _shownState) return;
+		_shownState = state;
+
+		_records = json.records;
+		showRecords();
+	} //end recordsHandler()
+
+	</script>
+</head>
+
+<body onload='//init() called by DesktopContent.js'>
+	<div id="top">
+	<div id="header">
+		<span id="title">Kafka Viewer</span>
+		<span id="status"></span>
+	</div>
+	<div id="tabs"></div>
+	<div id="controls">
+		<input type="text" id="filter" placeholder="filter text..." oninput="poll()">
+		&nbsp;
+		<label id="onlySubsystemLabel" style="display: none" title="All ots instances write to the same topics. Only show the records of this subsystem.">
+			<input type="checkbox" id="onlySubsystem" onchange="poll()"> only subsystem <b id="onlySubsystemName"></b></label>
+		<label id="onlyAreaLabel" style="display: none" title="Only show the records of this ots area, i.e. the ots folder this subsystem runs from.">
+			<input type="checkbox" id="onlyArea" onchange="poll()"> only area <b id="onlyAreaName"></b></label>
+		<label title="Stop the updates, e.g. to read"><input type="checkbox" id="pause" onchange="poll()"> pause</label>
+	</div>
+	<div id="summary"></div>
+	</div>
+	<table>
+		<thead><tr>
+			<th>Time</th><th>Type</th><th>Subsystem</th><th>Area</th><th>Source</th><th>User</th><th>Message</th>
+		</tr></thead>
+		<tbody id="tableBody"></tbody>
+	</table>
+</body>
+</html>
