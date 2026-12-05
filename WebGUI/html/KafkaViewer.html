@@ -33,6 +33,8 @@
 		td 					{ padding: 3px 8px; vertical-align: top; border-bottom: 1px solid rgb(225, 228, 232); font-family: 'Inconsolata', monospace; font-size: 14px; }
 		tr.recordRow 		{ cursor: pointer; }
 		tr.recordRow:hover td { background-color: rgb(232, 240, 250); }
+		tr.recordRow.fresh td { background-color: rgb(255, 246, 190); transition: background-color 2s; } /* arrived in the last minutes */
+		tr.recordRow.fresh:hover td { background-color: rgb(250, 236, 160); }
 		tr.recordRow.open td { background-color: rgb(220, 232, 247); border-bottom: none; }
 		td.nowrap 			{ white-space: nowrap; }
 		td.msg 				{ white-space: pre-wrap; word-break: break-word; }
@@ -69,7 +71,8 @@
 	//		A record is a JSON object with (at least) the fields v, time, type, source and message, and
 	//		the instance fields subsystem and area, to say which ots it is about. All ots instances
 	//		write to the same topics, so the records can be filtered to this subsystem and this area.
-	//		Click on a record to see all of its fields.
+	//		Click on a record to see all of its fields. A record that arrives while the page
+	//		is open has a yellow background for a few minutes.
 	//
 	//		This page is read-only: nothing is ever written to Kafka.
 	//
@@ -90,9 +93,12 @@
 	//		addRecordRows(body, entry)
 	//		toggleRecord(offset)
 	//		showRecords()
+	//		isFresh(topic, offset, kafkaTime)
+	//		updateFreshRows()
 
 	var REFRESH_PERIOD_MS 	= 3000;
 	var MAX_ROWS 			= 500;
+	var FRESH_PERIOD_S 		= 180; //a record that arrives while the page is open has a yellow background for this long
 	var MAX_MESSAGE_CHARS 	= 400; //of the message shown in the table, the full message is in the record details
 
 	var _topic 				= ""; //selected Kafka topic
@@ -100,6 +106,8 @@
 	var _requestPending 	= false;
 	var _thisSubsystem 		= "", _thisArea = ""; //instance fields of the ots serving this page
 	var _seenOffsets 		= {}; //map of topic to the last offset the user has seen, for the count of new records on the tabs
+	var _baseOffsets 		= {}; //map of topic to its last offset when the page was opened, i.e. only later records are marked as fresh
+	var _serverTime 		= 0; //of the last response, to compare to the Kafka time of the records
 	var _openRecords 		= {}; //map of topic to map of offset to true, for the records with details shown
 	var _records 			= []; //records of the last response, as shown
 	var _shownState 		= ""; //query and last offset of the table shown, to only rebuild the table on change
@@ -285,6 +293,8 @@
 			//Note: nothing is new until the topic is loaded, i.e. the records from before this page are not counted
 			if(topic.loaded && (_seenOffsets[topic.name] === undefined || topic.name == _topic))
 				_seenOffsets[topic.name] = topic.lastOffset; //the first response, or the tab shown
+			if(topic.loaded && _baseOffsets[topic.name] === undefined)
+				_baseOffsets[topic.name] = topic.lastOffset;
 			var newCount = _seenOffsets[topic.name] === undefined ? 0 : topic.lastOffset - _seenOffsets[topic.name];
 
 			var tab = tabsEl.appendChild(document.createElement("span"));
@@ -317,7 +327,9 @@
 		var open = _openRecords[topic] && _openRecords[topic][entry.offset];
 
 		var row = body.insertRow(-1);
-		row.className = "recordRow" + (open ? " open" : "");
+		row.className = "recordRow" + (open ? " open" : "") + (isFresh(topic, entry.offset, entry.kafkaTime) ? " fresh" : "");
+		row.setAttribute("data-offset", entry.offset);
+		row.setAttribute("data-time", entry.kafkaTime);
 		row.onclick = (function(offset) { return function() {
 				if(String(window.getSelection())) return; //the user is selecting text, not clicking
 				toggleRecord(offset);
@@ -368,6 +380,26 @@
 	} //end addRecordRows()
 
 	//=====================================================================================
+	//isFresh ~~
+	//	true for a record that arrived while this page was open, and not longer than FRESH_PERIOD_S ago
+	function isFresh(topic, offset, kafkaTime)
+	{
+		return _baseOffsets[topic] !== undefined && offset > _baseOffsets[topic] &&
+			kafkaTime && _serverTime - kafkaTime < FRESH_PERIOD_S;
+	} //end isFresh()
+
+	//=====================================================================================
+	//updateFreshRows ~~
+	//	Removes the yellow background of the records that are not fresh anymore (the table is only rebuilt on change)
+	function updateFreshRows()
+	{
+		var rows = document.querySelectorAll("tr.recordRow.fresh");
+		for(var i = 0; i < rows.length; ++i)
+			if(!isFresh(_topic, rows[i].getAttribute("data-offset") | 0, rows[i].getAttribute("data-time") | 0))
+				rows[i].classList.remove("fresh");
+	} //end updateFreshRows()
+
+	//=====================================================================================
 	//toggleRecord ~~
 	//	Shows or hides all the fields of the record
 	function toggleRecord(offset)
@@ -399,6 +431,7 @@
 		var json = getResponse(req, errStr);
 		if(!json) return;
 
+		_serverTime = json.serverTime;
 		showTabs(json);
 		if(reqParam.topic != _topic) return; //the user changed tab in the meantime
 
@@ -426,7 +459,11 @@
 
 		//only rebuild the table on change, so that the user can select text
 		var state = reqParam.query + "|" + (topicInfo ? topicInfo.lastOffset + "|" + topicInfo.cachedCount : "") + "|" + json.records.length;
-		if(state == _shownState) return;
+		if(state == _shownState)
+		{
+			updateFreshRows();
+			return;
+		}
 		_shownState = state;
 
 		_records = json.records;
