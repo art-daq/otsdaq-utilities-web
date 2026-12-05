@@ -395,7 +395,7 @@
 	{
 		var rows = document.querySelectorAll("tr.recordRow.fresh");
 		for(var i = 0; i < rows.length; ++i)
-			if(!isFresh(_topic, rows[i].getAttribute("data-offset") | 0, rows[i].getAttribute("data-time") | 0))
+			if(!isFresh(_topic, Number(rows[i].getAttribute("data-offset")), Number(rows[i].getAttribute("data-time"))))
 				rows[i].classList.remove("fresh");
 	} //end updateFreshRows()
 
