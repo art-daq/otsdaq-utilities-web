@@ -51,6 +51,13 @@
 		.kind-action 		{ background-color: rgb(60, 130, 200); color: white; }
 		.kind-agent 		{ background-color: rgb(120, 80, 180); color: white; }
 		.kind-invalid 		{ background-color: rgb(110, 110, 110); color: white; }
+
+		/* links between an agent note and the records it is about */
+		.recordLink 		{ display: inline-block; margin: 0 6px 0 0; padding: 0 7px; border-radius: 3px; background-color: rgb(236, 228, 248); color: rgb(90, 50, 150); cursor: pointer; white-space: nowrap; }
+		.recordLink:hover 	{ background-color: rgb(120, 80, 180); color: white; }
+		td.msg .recordLink 	{ margin: 0 0 0 8px; }
+		.linkedNote 		{ margin-bottom: 4px; }
+		tr.recordRow.jumpTarget td { background-color: rgb(226, 212, 246); transition: background-color 2s; }
 	</style>
 
 	<script type="text/JavaScript" src="/WebPath/js/Globals.js"></script>
@@ -75,6 +82,12 @@
 	//		up to what the server keeps (see OtsKafkaReader::MAX_RECORDS_PER_TOPIC). A record that arrives while the page
 	//		is open has a yellow background for a few minutes.
 	//
+	//		An agent note can name the records it is about, in its field 'about': a list of record ids
+	//		of the form topic/partition/offset, e.g. ["OtsError/0/131"]. The note then shows a link to each
+	//		of these records, and each of these records shows a link to the note. These links only work as
+	//		long as both records are among the ones the server keeps. For this, the Agents topic is read
+	//		in the background also while another tab is shown.
+	//
 	//		This page is read-only: nothing is ever written to Kafka.
 	//
 	//		This page follows the Alarms page (KafkaAlarms.html) written by Antonio Gioiosa: the polling,
@@ -94,6 +107,12 @@
 	//		showTabs(json)
 	//		addRecordRows(body, entry)
 	//		toggleRecord(offset)
+	//		pollAgentNotes()
+	//		agentNotesHandler(req, reqParam, errStr)
+	//		getRecordId(topic, entry)
+	//		addRecordLink(parentEl, text, title, topic, offset)
+	//		jumpToRecord(topic, offset)
+	//		showJumpTarget()
 	//		showRecords()
 	//		isFresh(topic, offset, kafkaTime)
 	//		updateFreshRows()
@@ -102,6 +121,10 @@
 	var MAX_ROWS 			= 500; //shown at first, and added each time the user scrolls to the bottom
 	var FRESH_PERIOD_S 		= 180; //a record that arrives while the page is open has a yellow background for this long
 	var MAX_MESSAGE_CHARS 	= 400; //of the message shown in the table, the full message is in the record details
+	var AGENTS_TOPIC 		= "OtsAgents";
+	var AGENT_NOTES_PERIOD_MS = 10000; //the Agents topic is read this often in the background, for the links
+	var AGENT_NOTES_MAX_ROWS = 500;
+	var JUMP_TARGET_PERIOD_MS = 15000; //how long to look for the record of a clicked link, e.g. while its tab loads
 
 	var _topic 				= ""; //selected Kafka topic
 	var _pollTimer 			= 0;
@@ -115,6 +138,11 @@
 	var _moreRecords 		= false; //true if the server has more matching records than shown
 	var _records 			= []; //records of the last response, as shown
 	var _shownState 		= ""; //query and last offset of the table shown, to only rebuild the table on change
+	var _agentNotesTimer 	= 0;
+	var _agentNotesPending 	= false;
+	var _agentNotesState 	= ""; //last offset and count of the Agents topic, to only rebuild the links on change
+	var _notesAboutRecord 	= {}; //map of record id (topic/partition/offset) to the array of agent note entries about it
+	var _jumpTarget 		= undefined; //{topic, offset, time} of a clicked link, until its record is shown
 
 	//=====================================================================================
 	//init ~~
@@ -133,6 +161,7 @@
 		window.addEventListener("scroll", loadMoreAtBottom);
 
 		poll(); //the first response gives the topics, and the first one is selected
+		pollAgentNotes();
 	} //end init()
 
 	//=====================================================================================
@@ -376,6 +405,19 @@
 			more.textContent = " ... (" + (message.length - MAX_MESSAGE_CHARS) + " more characters, click to see all)";
 		}
 
+		//links between agent notes and the records they are about
+		var aboutIds = (topic == AGENTS_TOPIC && Array.isArray(record.about)) ? record.about : [];
+		var notes = _notesAboutRecord[getRecordId(topic, entry)] || [];
+		for(var i = 0; i < aboutIds.length; ++i)
+		{
+			var parts = String(aboutIds[i]).split("/");
+			if(parts.length != 3) continue;
+			addRecordLink(msgCell, "about " + parts[0] + " " + parts[2], "Show the record this note is about", parts[0], Number(parts[2]));
+		}
+		if(notes.length)
+			addRecordLink(msgCell, notes.length + " agent note" + (notes.length > 1 ? "s" : ""),
+				getValueString(notes[0].record.message).substr(0, MAX_MESSAGE_CHARS), AGENTS_TOPIC, notes[0].offset);
+
 		if(!open) return;
 
 		var detailRow = body.insertRow(-1);
@@ -398,8 +440,141 @@
 			if(name != "message")
 				addField(name, record[name]);
 		addField("message", record.message);
+		if(notes.length)
+		{
+			var notesNameEl = detail.appendChild(document.createElement("span"));
+			notesNameEl.className = "name";
+			notesNameEl.textContent = "agent notes";
+			var notesValueEl = detail.appendChild(document.createElement("span"));
+			notesValueEl.className = "value";
+			for(var i = 0; i < notes.length; ++i)
+			{
+				var noteEl = notesValueEl.appendChild(document.createElement("div"));
+				noteEl.className = "linkedNote";
+				addRecordLink(noteEl, getTimeString(notes[i].record.time || notes[i].kafkaTime) + " " + getValueString(notes[i].record.source),
+					"Show this note in the Agents tab", AGENTS_TOPIC, notes[i].offset);
+				noteEl.appendChild(document.createTextNode(getValueString(notes[i].record.message)));
+			}
+		}
 		addField("(Kafka)", "topic " + topic + ", offset " + entry.offset + ", key '" + entry.key + "', written " + getTimeString(entry.kafkaTime));
 	} //end addRecordRows()
+
+	//=====================================================================================
+	//getRecordId ~~
+	//	The id of a record as agents name it: topic/partition/offset
+	function getRecordId(topic, entry)
+	{
+		return topic + "/" + (entry.partition || 0) + "/" + entry.offset;
+	} //end getRecordId()
+
+	//=====================================================================================
+	//addRecordLink ~~
+	//	Adds a link that shows the record at the offset of the topic
+	//	Note: always use textContent, since the text comes from outside of ots
+	function addRecordLink(parentEl, text, title, topic, offset)
+	{
+		var linkEl = parentEl.appendChild(document.createElement("span"));
+		linkEl.className = "recordLink";
+		linkEl.textContent = text;
+		linkEl.title = title;
+		linkEl.onclick = function(event) {
+				event.stopPropagation(); //do not also open or close the record of this row
+				jumpToRecord(topic, offset);
+			};
+		return linkEl;
+	} //end addRecordLink()
+
+	//=====================================================================================
+	//jumpToRecord ~~
+	//	Shows the record at the offset of the topic with its details, changing tab if needed
+	function jumpToRecord(topic, offset)
+	{
+		if(isNaN(offset)) return;
+		if(!_openRecords[topic]) _openRecords[topic] = {};
+		_openRecords[topic][offset] = true;
+		_jumpTarget = {topic: topic, offset: offset, time: Date.now()};
+		if(topic != _topic)
+			selectTab(topic); //its records are shown when the response arrives
+		else
+			showRecords();
+	} //end jumpToRecord()
+
+	//=====================================================================================
+	//showJumpTarget ~~
+	//	Scrolls to the record of a clicked link once it is in the table. If it does not show up,
+	//	the record is not among the ones loaded (e.g. too old, or hidden by the filter) and the summary says so.
+	function showJumpTarget()
+	{
+		if(!_jumpTarget || _jumpTarget.topic != _topic) return;
+		var row = document.querySelector("tr.recordRow[data-offset='" + _jumpTarget.offset + "']");
+		if(row)
+		{
+			_jumpTarget = undefined;
+			row.classList.add("jumpTarget");
+			row.scrollIntoView({block: "center"});
+			window.setTimeout(function() { row.classList.remove("jumpTarget"); }, 4000);
+		}
+		else if(_records.length && Date.now() - _jumpTarget.time > JUMP_TARGET_PERIOD_MS)
+		{
+			var summaryEl = document.getElementById("summary");
+			summaryEl.className = "problem";
+			summaryEl.textContent = "The record at offset " + _jumpTarget.offset + " of topic " + _jumpTarget.topic +
+				" is not among the records shown: it may be older than what is kept, or hidden by the filter.";
+			_jumpTarget = undefined;
+		}
+	} //end showJumpTarget()
+
+	//=====================================================================================
+	//pollAgentNotes ~~
+	//	Requests the records of the Agents topic in the background, for the links between
+	//	the notes and the records they are about
+	function pollAgentNotes()
+	{
+		window.clearTimeout(_agentNotesTimer);
+		_agentNotesTimer = window.setTimeout(pollAgentNotes, AGENT_NOTES_PERIOD_MS);
+
+		if(_agentNotesPending) return;
+		if(document.getElementById("pause").checked) return;
+		_agentNotesPending = true;
+
+		DesktopContent.XMLHttpRequest("Request?RequestType=GetKafkaRecords",
+			"topic=" + encodeURIComponent(AGENTS_TOPIC) + "&filter=&subsystem=&area=&maxRows=" + AGENT_NOTES_MAX_ROWS,
+			agentNotesHandler, 0 /*reqParam*/, 0 /*progressHandler*/,
+			true /*callHandlerOnErr*/, true /*doNotShowLoadingOverlay*/);
+	} //end pollAgentNotes()
+
+	//=====================================================================================
+	//agentNotesHandler ~~
+	//	Builds the map of record id to the agent notes about it. Problems are not shown here:
+	//	the status line is for the topic shown.
+	function agentNotesHandler(req, reqParam, errStr)
+	{
+		_agentNotesPending = false;
+		if(errStr) return;
+		var json;
+		try { json = JSON.parse(decodeURIComponent(DesktopContent.getXMLValue(req, "JSON"))); }
+		catch(e) { return; }
+		if(!json || !json.enabled || !json.records) return;
+
+		var state = json.records.length + "|" + (json.records.length ? json.records[0].offset : "");
+		if(state == _agentNotesState) return;
+		_agentNotesState = state;
+
+		_notesAboutRecord = {};
+		for(var i = 0; i < json.records.length; ++i)
+		{
+			var about = json.records[i].record && json.records[i].record.about;
+			if(!Array.isArray(about)) continue;
+			for(var j = 0; j < about.length; ++j)
+			{
+				var recordId = String(about[j]);
+				if(!_notesAboutRecord[recordId]) _notesAboutRecord[recordId] = [];
+				_notesAboutRecord[recordId].push(json.records[i]);
+			}
+		}
+		if(!String(window.getSelection())) //do not rebuild the table while the user is selecting text
+			showRecords();
+	} //end agentNotesHandler()
 
 	//=====================================================================================
 	//isFresh ~~
@@ -445,6 +620,7 @@
 			addRecordRows(body, _records[i], _topic);
 		var oldBody = document.getElementById("tableBody");
 		oldBody.parentNode.replaceChild(body, oldBody);
+		showJumpTarget();
 	} //end showRecords()
 
 	//=====================================================================================
@@ -486,6 +662,7 @@
 		if(state == _shownState)
 		{
 			updateFreshRows();
+			showJumpTarget();
 			return;
 		}
 		_shownState = state;
