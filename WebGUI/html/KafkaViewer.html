@@ -56,6 +56,8 @@
 		.recordLink 		{ display: inline-block; margin: 0 6px 0 0; padding: 0 7px; border-radius: 3px; background-color: rgb(236, 228, 248); color: rgb(90, 50, 150); cursor: pointer; white-space: nowrap; }
 		.recordLink:hover 	{ background-color: rgb(120, 80, 180); color: white; }
 		td.msg .recordLink 	{ margin: 0 0 0 8px; }
+		.recordAction 		{ display: inline-block; margin: 0 0 0 8px; padding: 0 6px; border: 1px solid rgb(150, 170, 195); border-radius: 3px; background-color: white; color: rgb(0, 76, 151); cursor: pointer; white-space: nowrap; font: inherit; }
+		.recordAction:hover { background-color: rgb(0, 76, 151); color: white; }
 		.linkedNote 		{ margin-bottom: 4px; }
 		tr.recordRow.jumpTarget td { background-color: rgb(226, 212, 246); transition: background-color 2s; }
 	</style>
@@ -90,6 +92,14 @@
 	//
 	//		This page is read-only: nothing is ever written to Kafka.
 	//
+	//		Record actions: a site can add buttons to every record, e.g. to send the record to a chat
+	//		assistant or to a ticket system. They are not part of ots: they are read from the optional file
+	//			/WebPath/UserWebPath/JSONFiles/KafkaViewerActions.json
+	//		i.e. from the UserWebGUI folder of the user repository (without the file there are no buttons).
+	//		A click on a button opens the url of the action with the fields of the action, where the
+	//		placeholders are replaced by the values of the record (see RECORD_ACTIONS_FILE below
+	//		for the format). The record leaves ots only when the user clicks.
+	//
 	//		This page follows the Alarms page (KafkaAlarms.html) written by Antonio Gioiosa: the polling,
 	//		the response handling and the table building are his, and so is the Kafka reading on the
 	//		server side (see OtsKafkaReader.h and KafkaAlarmReader.h in otsdaq-utilities).
@@ -116,6 +126,11 @@
 	//		showRecords()
 	//		isFresh(topic, offset, kafkaTime)
 	//		updateFreshRows()
+	//		loadRecordActions()
+	//		getRecordActionText(text, topic, entry)
+	//		addRecordActionButtons(parentEl, topic, entry, withLabel)
+	//		getUrlForPageHost(item)
+	//		doRecordAction(action, topic, entry)
 
 	var REFRESH_PERIOD_MS 	= 3000;
 	var MAX_ROWS 			= 500; //shown at first, and added each time the user scrolls to the bottom
@@ -126,6 +141,31 @@
 	var AGENT_NOTES_MAX_ROWS = 500;
 	var JUMP_TARGET_PERIOD_MS = 15000; //how long to look for the record of a clicked link, e.g. while its tab loads
 
+	//The optional file of the site with the record actions. Format:
+	//	{ "actions" : [ {
+	//		"label"  : "Ask the assistant", 				//text of the button in the record details, and tooltip
+	//		"icon"   : "\uD83D\uDCAC", 						//text of the small button at the end of the row (default is the label)
+	//		"topics" : ["OtsError", "OtsConsole"], 			//optional, default is all topics
+	//		"method" : "post", 								//or "get"
+	//		"url"    : "http://myserver:8110/new",
+	//		"urlByPageHost" : { "localhost" : "http://localhost:8110/new" }, //optional, url to use if this page was loaded from that host name (e.g. through a tunnel)
+	//		"target" : "_blank", 							//optional, default is a new tab
+	//		"fields" : { "prompt" : "Explain this.", "title" : "{id}", "context" : "{id}\ntime: {time}\n{fields}" }
+	//	} ] }
+	//	Placeholders in the values of fields:
+	//		{id} 		:= topic/partition/offset, e.g. OtsError/0/131
+	//		{topic}, {offset}, {time}
+	//		{fields} 	:= all fields of the record, one "name: value" line each, the message last
+	//		{json} 		:= the record as JSON
+	//		{<name>} 	:= one field of the record, e.g. {subsystem} or {message}
+	var RECORD_ACTIONS_FILE = "/WebPath/UserWebPath/JSONFiles/KafkaViewerActions.json";
+
+	//	The file can also add tabs that only open a link, e.g. to start a new chat with an assistant:
+	//	{ "tabs" : [ { "label" : "Chat", "icon" : "...", "title" : "...", "url" : "http://myserver:8110/",
+	//		"urlByPageHost" : { "localhost" : "http://localhost:8110/" }, "target" : "_blank" } ] }
+
+	var _recordActions 		= []; //from RECORD_ACTIONS_FILE
+	var _linkTabs 			= []; //from RECORD_ACTIONS_FILE
 	var _topic 				= ""; //selected Kafka topic
 	var _pollTimer 			= 0;
 	var _requestPending 	= false;
@@ -160,6 +200,7 @@
 
 		window.addEventListener("scroll", loadMoreAtBottom);
 
+		loadRecordActions();
 		poll(); //the first response gives the topics, and the first one is selected
 		pollAgentNotes();
 	} //end init()
@@ -365,6 +406,17 @@
 				newEl.title = newCount + " new record(s) since this tab was last shown";
 			}
 		}
+		//the link tabs of the site (see RECORD_ACTIONS_FILE), each opens its url, e.g. in a new window
+		for(var i = 0; i < _linkTabs.length; ++i)
+		{
+			var linkTab = tabsEl.appendChild(document.createElement("span"));
+			linkTab.className = "tab";
+			linkTab.title = _linkTabs[i].title || _linkTabs[i].label;
+			linkTab.textContent = (_linkTabs[i].icon ? _linkTabs[i].icon + " " : "") + _linkTabs[i].label + " \u2197";
+			linkTab.onclick = (function(link) { return function() {
+					window.open(getUrlForPageHost(link), link.target || "_blank");
+				}; })(_linkTabs[i]);
+		}
 		var oldTabs = document.getElementById("tabs");
 		oldTabs.parentNode.replaceChild(tabsEl, oldTabs);
 	} //end showTabs()
@@ -417,6 +469,7 @@
 		if(notes.length)
 			addRecordLink(msgCell, notes.length + " agent note" + (notes.length > 1 ? "s" : ""),
 				getValueString(notes[0].record.message).substr(0, MAX_MESSAGE_CHARS), AGENTS_TOPIC, notes[0].offset);
+		addRecordActionButtons(msgCell, topic, entry, false /*withLabel*/);
 
 		if(!open) return;
 
@@ -457,7 +510,129 @@
 			}
 		}
 		addField("(Kafka)", "topic " + topic + ", offset " + entry.offset + ", key '" + entry.key + "', written " + getTimeString(entry.kafkaTime));
+		if(_recordActions.length)
+		{
+			detail.appendChild(document.createElement("span"));
+			addRecordActionButtons(detail.appendChild(document.createElement("span")), topic, entry, true /*withLabel*/);
+		}
 	} //end addRecordRows()
+
+	//=====================================================================================
+	//loadRecordActions ~~
+	//	Reads the optional record actions of the site (see RECORD_ACTIONS_FILE). Without the file,
+	//	or if it is not valid, there are no record actions.
+	function loadRecordActions()
+	{
+		var req = new XMLHttpRequest();
+		req.onreadystatechange = function()
+		{
+			if(req.readyState != 4 || req.status != 200) return;
+			try
+			{
+				var settings = JSON.parse(req.responseText);
+				var actions = settings.actions;
+				_linkTabs = [];
+				for(var i = 0; Array.isArray(settings.tabs) && i < settings.tabs.length; ++i)
+					if(settings.tabs[i] && settings.tabs[i].url && settings.tabs[i].label)
+						_linkTabs.push(settings.tabs[i]);
+				_recordActions = [];
+				for(var i = 0; Array.isArray(actions) && i < actions.length; ++i)
+					if(actions[i] && actions[i].url && actions[i].label)
+						_recordActions.push(actions[i]);
+				Debug.log("Kafka Viewer has " + _recordActions.length + " record actions from " + RECORD_ACTIONS_FILE);
+				_shownState = ""; //rebuild the table with the buttons
+				showRecords();
+			}
+			catch(e)
+			{
+				Debug.log("Kafka Viewer record actions are ignored, " + RECORD_ACTIONS_FILE + " is not valid: " + e);
+			}
+		};
+		req.open("GET", RECORD_ACTIONS_FILE + "?t=" + Date.now(), true /*async*/);
+		req.send();
+	} //end loadRecordActions()
+
+	//=====================================================================================
+	//getRecordActionText ~~
+	//	Returns text with the placeholders replaced by the values of the record (see RECORD_ACTIONS_FILE)
+	function getRecordActionText(text, topic, entry)
+	{
+		var record = entry.record || {};
+		return String(text).replace(/\{([A-Za-z0-9_]+)\}/g, function(match, name)
+			{
+				if(name == "id") return getRecordId(topic, entry);
+				if(name == "topic") return topic;
+				if(name == "offset") return String(entry.offset);
+				if(name == "time") return getTimeString(record.time || entry.kafkaTime);
+				if(name == "json") return JSON.stringify(record, null, 2);
+				if(name == "fields")
+				{
+					var lines = [];
+					for(var field in record)
+						if(field != "message")
+							lines.push(field + ": " + getValueString(record[field]));
+					lines.push("message: " + getValueString(record.message));
+					return lines.join("\n");
+				}
+				return getValueString(record[name]);
+			});
+	} //end getRecordActionText()
+
+	//=====================================================================================
+	//addRecordActionButtons ~~
+	//	Adds one button for each record action of the site that applies to the topic
+	function addRecordActionButtons(parentEl, topic, entry, withLabel)
+	{
+		for(var i = 0; i < _recordActions.length; ++i)
+		{
+			var action = _recordActions[i];
+			if(Array.isArray(action.topics) && action.topics.indexOf(topic) < 0) continue;
+
+			var el = parentEl.appendChild(document.createElement("span"));
+			el.className = "recordAction";
+			el.textContent = withLabel ? (action.icon ? action.icon + " " : "") + action.label : (action.icon || action.label);
+			el.title = action.title || action.label;
+			el.onclick = (function(action) { return function(event) {
+					event.stopPropagation(); //not a click on the row
+					doRecordAction(action, topic, entry);
+				}; })(action);
+		}
+	} //end addRecordActionButtons()
+
+	//=====================================================================================
+	//getUrlForPageHost ~~
+	//	Returns the url of a record action or link tab: the one for the host name this page
+	//	was loaded from if there is one (urlByPageHost, e.g. for localhost through a tunnel), else url
+	function getUrlForPageHost(item)
+	{
+		if(item.urlByPageHost && item.urlByPageHost[window.location.hostname])
+			return item.urlByPageHost[window.location.hostname];
+		return item.url;
+	} //end getUrlForPageHost()
+
+	//=====================================================================================
+	//doRecordAction ~~
+	//	Opens the url of the action with its fields, filled with the values of the record
+	function doRecordAction(action, topic, entry)
+	{
+		var url = getUrlForPageHost(action);
+
+		var form = document.createElement("form");
+		form.method = String(action.method || "post").toLowerCase() == "get" ? "get" : "post";
+		form.action = url;
+		form.target = action.target || "_blank";
+		form.style.display = "none";
+		for(var name in (action.fields || {}))
+		{
+			var input = form.appendChild(document.createElement("input"));
+			input.type = "hidden";
+			input.name = name;
+			input.value = getRecordActionText(action.fields[name], topic, entry);
+		}
+		document.body.appendChild(form);
+		form.submit();
+		document.body.removeChild(form);
+	} //end doRecordAction()
 
 	//=====================================================================================
 	//getRecordId ~~
