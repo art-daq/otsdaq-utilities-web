@@ -586,6 +586,11 @@ SubsystemSquares.create = function() {
 					str = statusString;
 				if(SubsystemSquares.system.inTransition)
 					str += _dotDotDot;
+				//primary run_number while Running is "Current <type> Number[ from DB]: 123"
+				if(SubsystemSquares.system.redrawMode > 0 && statusString == "Running" &&
+						SubsystemSquares.system.runNumber &&
+						SubsystemSquares.system.runNumber.indexOf("Current ") == 0)
+					str += localRunNumberHtml(SubsystemSquares.system.runNumber);
 				els[0].innerHTML = str;
 
 				//detail lines: line 1 time-in-state, line 2 fsm status (e.g. broadcast progress message)
@@ -710,10 +715,9 @@ SubsystemSquares.create = function() {
 					str = statusString == "Failed"?statusString:SubsystemSquares.subsystems[s].status;
 				if(SubsystemSquares.subsystems[s].progress != "100" && SubsystemSquares.subsystems[s].progress != "0")
 					str += _dotDotDot;
-				els[0].innerHTML = str;
 
 				//detail below status, split into two truncated lines (no horizontal scroll):
-				//	line 1: "Uptime: ..., Time-in-state: ..."  line 2: anything after first " - "
+				//	line 1: "Uptime: ..., Time-in-state: ...[, Run Number: ...]"  line 2: anything after first " - "
 				var detailStr = SubsystemSquares.decodeDetail(SubsystemSquares.subsystems[s].detail);
 				var detailLines = ["",""];
 				var dashIdx = detailStr.indexOf(" - ");
@@ -724,6 +728,19 @@ SubsystemSquares.create = function() {
 				}
 				else
 					detailLines[0] = detailStr;
+
+				//subsystem gateway reports its own run number in detail line 1 while Running
+				if(SubsystemSquares.subsystems[s].redrawMode > 0 && statusString == "Running")
+				{
+					var detailParts = detailLines[0].split(", ");
+					for(var j=0; j<detailParts.length; ++j)
+						if(detailParts[j].indexOf(" Number: ") > 0)
+						{
+							str += localRunNumberHtml(detailParts[j]);
+							break;
+						}
+				}
+				els[0].innerHTML = str;
 				localDisplayDetail(sdivs[i], els[0], SubsystemSquares.subsystems[s].redrawMode, statusString,
 					detailLines[0], detailLines[1]);
 
@@ -738,6 +755,20 @@ SubsystemSquares.create = function() {
 
 			} //end subsystem
 		} //end primary square status loop
+
+		//===========
+		//	run number shown next to "Running" in large white text, number first then run type:
+		//		"Current cosmics_crv Number from DB: 126050" or "cosmics_crv Number: 126050" -> "126050 cosmics_crv"
+		function localRunNumberHtml(runNumberString)
+		{
+			var runNumberMatch = runNumberString.match(/^(?:Current\s+)?(.*?)\s*Number(?:\s+from DB)?:\s*(\S+)\s*$/);
+			if(runNumberMatch)
+				runNumberString = runNumberMatch[2] + (runNumberMatch[1] != ""?" " + runNumberMatch[1]:"");
+			var escapedRunNumberString = runNumberString.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+			return "<span class='subsystem_run_number' style='margin-left: 10px; color: white; " +
+				"font-size: 20px; font-weight: bold; text-shadow: 1px 1px black;'>" +
+				escapedRunNumberString + "</span>";
+		} //end localRunNumberHtml()
 
 		//===========
 		//	title attribute is set at creation with the click hint (single line);
