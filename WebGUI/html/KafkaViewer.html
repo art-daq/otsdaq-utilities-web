@@ -60,6 +60,28 @@
 		.recordAction:hover { background-color: rgb(0, 76, 151); color: white; }
 		.linkedNote 		{ margin-bottom: 4px; }
 		tr.recordRow.jumpTarget td { background-color: rgb(226, 212, 246); transition: background-color 2s; }
+
+		/* the Agents tab: one card for each note, written for the shifter to read, instead of the table */
+		#notes 				{ display: none; padding: 10px 12px 20px 12px; max-width: 1100px; }
+		body.agentsTab #notes { display: block; }
+		body.agentsTab table { display: none; }
+		.noteCard 			{ margin: 0 0 12px 0; padding: 10px 16px 8px 16px; background-color: white; border: 1px solid rgb(215, 220, 228);
+							  border-left: 5px solid rgb(120, 80, 180); border-radius: 4px; }
+		.noteCard.note-warning { border-left-color: rgb(245, 180, 50); }
+		.noteCard.fresh 	{ background-color: rgb(255, 250, 215); transition: background-color 2s; } /* arrived in the last minutes */
+		.noteCard.jumpTarget { background-color: rgb(236, 226, 250); transition: background-color 2s; }
+		.noteHead 			{ font-size: 13px; color: rgb(90, 90, 90); margin-bottom: 6px; }
+		.noteHead > span 	{ margin-right: 12px; }
+		.noteHead .noteSubsystem { font-weight: bold; color: rgb(30, 30, 30); }
+		.noteHead .recordAction { float: right; margin: 0 0 0 6px; }
+		.noteSummary, .noteText, .noteAction { font-family: "Segoe UI", "DejaVu Sans", Arial, sans-serif; font-size: 16px; line-height: 1.5;
+							  white-space: pre-wrap; word-break: break-word; color: rgb(25, 25, 25); }
+		.noteSummary 		{ font-size: 18px; font-weight: bold; line-height: 1.35; margin-bottom: 6px; }
+		.noteAction 		{ margin-top: 10px; padding: 8px 12px; border-radius: 4px; background-color: rgb(232, 242, 252); border: 1px solid rgb(180, 205, 230); }
+		.noteAction .noteLabel { font-weight: bold; color: rgb(0, 76, 151); margin-right: 6px; }
+		.noteToggle 		{ display: inline-block; margin-top: 8px; font-size: 13px; color: rgb(0, 76, 151); cursor: pointer; user-select: none; }
+		.noteToggle:hover 	{ text-decoration: underline; }
+		.noteDetails 		{ margin-top: 6px; padding-top: 8px; border-top: 1px solid rgb(230, 232, 236); font-family: 'Inconsolata', monospace; font-size: 14px; }
 	</style>
 
 	<script type="text/JavaScript" src="/WebPath/js/Globals.js"></script>
@@ -90,6 +112,11 @@
 	//		long as both records are among the ones the server keeps. For this, the Agents topic is read
 	//		in the background also while another tab is shown.
 	//
+	//		The Agents tab is for the shifter to read what happened, so it shows one card for each note
+	//		instead of the table: the note in a larger font and in full, with the optional fields
+	//		'summary' (a headline) and 'action' (what to do) when the writer gives them, and all the
+	//		other fields (the records it is about, the instance fields, ...) as details on click.
+	//
 	//		This page is read-only: nothing is ever written to Kafka.
 	//
 	//		Record actions: a site can add buttons to every record, e.g. to send the record to a chat
@@ -116,6 +143,7 @@
 	//		recordsHandler(req, reqParam, errStr)
 	//		showTabs(json)
 	//		addRecordRows(body, entry)
+	//		addNoteCard(container, entry)
 	//		toggleRecord(offset)
 	//		pollAgentNotes()
 	//		agentNotesHandler(req, reqParam, errStr)
@@ -518,6 +546,108 @@
 	} //end addRecordRows()
 
 	//=====================================================================================
+	//addNoteCard ~~
+	//	Adds the card of one agent note (Agents tab): what a shifter reads first, i.e. the optional
+	//	summary, the message in full and the optional action ("What to do"), and the rest of the
+	//	record (the records it is about, all other fields) as details, shown on click
+	//	Note: always use textContent, since the text comes from outside of ots
+	function addNoteCard(container, entry)
+	{
+		var topic = AGENTS_TOPIC;
+		var record = entry.record || {};
+		var open = _openRecords[topic] && _openRecords[topic][entry.offset];
+		var type = getValueString(record.type);
+
+		var card = container.appendChild(document.createElement("div"));
+		card.className = "noteCard recordRow" + (type.toLowerCase().indexOf("warn") >= 0 ? " note-warning" : "") +
+			(isFresh(topic, entry.offset, entry.kafkaTime) ? " fresh" : "");
+		card.setAttribute("data-offset", entry.offset);
+		card.setAttribute("data-time", entry.kafkaTime);
+
+		//head: type, subsystem, run, time, writer, and the record action buttons
+		var head = card.appendChild(document.createElement("div"));
+		head.className = "noteHead";
+		addRecordActionButtons(head, topic, entry, false /*withLabel*/);
+		if(type)
+		{
+			var kindEl = head.appendChild(document.createElement("span"));
+			kindEl.className = "kind " + (type.toLowerCase().indexOf("warn") >= 0 ? "kind-warn" : "kind-agent");
+			kindEl.textContent = type;
+		}
+		var subsystemEl = head.appendChild(document.createElement("span"));
+		subsystemEl.className = "noteSubsystem";
+		subsystemEl.textContent = getValueString(record.subsystem) || "whole system";
+		if(record.runNumber !== undefined && record.runNumber !== "")
+			head.appendChild(document.createElement("span")).textContent = "run " + getValueString(record.runNumber);
+		head.appendChild(document.createElement("span")).textContent = getTimeString(record.time || entry.kafkaTime);
+		head.appendChild(document.createElement("span")).textContent = "by " + getValueString(record.source || record.user);
+
+		if(record.summary)
+		{
+			var summaryEl = card.appendChild(document.createElement("div"));
+			summaryEl.className = "noteSummary";
+			summaryEl.textContent = getValueString(record.summary);
+		}
+		var textEl = card.appendChild(document.createElement("div"));
+		textEl.className = "noteText";
+		textEl.textContent = getValueString(record.message);
+		if(record.action)
+		{
+			var actionEl = card.appendChild(document.createElement("div"));
+			actionEl.className = "noteAction";
+			var labelEl = actionEl.appendChild(document.createElement("span"));
+			labelEl.className = "noteLabel";
+			labelEl.textContent = "What to do:";
+			actionEl.appendChild(document.createTextNode(getValueString(record.action)));
+		}
+
+		//details: the records the note is about, all other fields, and where it is in Kafka
+		var aboutIds = Array.isArray(record.about) ? record.about : [];
+		var toggleEl = card.appendChild(document.createElement("span"));
+		toggleEl.className = "noteToggle";
+		toggleEl.textContent = (open ? "▾ Hide details" : "▸ Details") +
+			(aboutIds.length ? " (about " + aboutIds.length + " record" + (aboutIds.length > 1 ? "s" : "") + ")" : "");
+		toggleEl.onclick = function() { toggleRecord(entry.offset); };
+		if(!open) return;
+
+		var detail = card.appendChild(document.createElement("div"));
+		detail.className = "detail noteDetails";
+		function addField(name, value)
+		{
+			var nameEl = detail.appendChild(document.createElement("span"));
+			nameEl.className = "name";
+			nameEl.textContent = name;
+			var valueEl = detail.appendChild(document.createElement("span"));
+			valueEl.className = "value";
+			if(value !== undefined) valueEl.textContent = getValueString(value);
+			return valueEl;
+		}
+		if(aboutIds.length)
+		{
+			var aboutEl = addField("about");
+			for(var i = 0; i < aboutIds.length; ++i)
+			{
+				var parts = String(aboutIds[i]).split("/");
+				if(parts.length != 3)
+					aboutEl.appendChild(document.createTextNode(String(aboutIds[i]) + " "));
+				else
+					addRecordLink(aboutEl, parts[0] + " " + parts[2], "Show the record this note is about", parts[0], Number(parts[2]));
+			}
+		}
+		//the other fields in the order they were written, without the ones shown above
+		var shownAbove = {message: 1, summary: 1, action: 1, about: 1, type: 1, subsystem: 1, runNumber: 1, time: 1, source: 1, v: 1};
+		for(var name in record)
+			if(!shownAbove[name] && !(name == "user" && record.user == record.source))
+				addField(name, record[name]);
+		addField("(Kafka)", "topic " + topic + ", offset " + entry.offset + ", key '" + entry.key + "', written " + getTimeString(entry.kafkaTime));
+		if(_recordActions.length)
+		{
+			detail.appendChild(document.createElement("span"));
+			addRecordActionButtons(detail.appendChild(document.createElement("span")), topic, entry, true /*withLabel*/);
+		}
+	} //end addNoteCard()
+
+	//=====================================================================================
 	//loadRecordActions ~~
 	//	Reads the optional record actions of the site (see RECORD_ACTIONS_FILE). Without the file,
 	//	or if it is not valid, there are no record actions.
@@ -681,7 +811,7 @@
 	function showJumpTarget()
 	{
 		if(!_jumpTarget || _jumpTarget.topic != _topic) return;
-		var row = document.querySelector("tr.recordRow[data-offset='" + _jumpTarget.offset + "']");
+		var row = document.querySelector(".recordRow[data-offset='" + _jumpTarget.offset + "']");
 		if(row)
 		{
 			_jumpTarget = undefined;
@@ -765,7 +895,7 @@
 	//	Removes the yellow background of the records that are not fresh anymore (the table is only rebuilt on change)
 	function updateFreshRows()
 	{
-		var rows = document.querySelectorAll("tr.recordRow.fresh");
+		var rows = document.querySelectorAll(".recordRow.fresh");
 		for(var i = 0; i < rows.length; ++i)
 			if(!isFresh(_topic, Number(rows[i].getAttribute("data-offset")), Number(rows[i].getAttribute("data-time"))))
 				rows[i].classList.remove("fresh");
@@ -787,14 +917,24 @@
 	//=====================================================================================
 	//showRecords ~~
 	//	Builds the table from the records of the last response
+	//	(the Agents tab shows cards instead of the table)
 	function showRecords()
 	{
+		var agentsTab = _topic == AGENTS_TOPIC;
+		document.body.classList.toggle("agentsTab", agentsTab);
 		var body = document.createElement("tbody");
 		body.id = "tableBody";
+		var notes = document.createElement("div");
+		notes.id = "notes";
 		for(var i = 0; i < _records.length; ++i)
-			addRecordRows(body, _records[i], _topic);
+			if(agentsTab)
+				addNoteCard(notes, _records[i]);
+			else
+				addRecordRows(body, _records[i], _topic);
 		var oldBody = document.getElementById("tableBody");
 		oldBody.parentNode.replaceChild(body, oldBody);
+		var oldNotes = document.getElementById("notes");
+		oldNotes.parentNode.replaceChild(notes, oldNotes);
 		showJumpTarget();
 	} //end showRecords()
 
@@ -873,5 +1013,6 @@
 		</tr></thead>
 		<tbody id="tableBody"></tbody>
 	</table>
+	<div id="notes"></div>
 </body>
 </html>
