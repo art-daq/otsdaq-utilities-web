@@ -40,6 +40,7 @@
 		td 					{ padding: 3px 8px; border-bottom: 1px solid rgb(60, 65, 75); vertical-align: top; }
 		td.nowrap 			{ white-space: nowrap; }
 		td.msg 				{ white-space: pre-wrap; word-break: break-word; }
+		div.alarmText 		{ font-size: 11px; color: rgb(210, 210, 210); white-space: pre-wrap; word-break: break-word; margin-top: 2px; }
 		td.path 			{ font-size: 11px; color: rgb(150, 150, 150); word-break: break-all; }
 		.sev 				{ display: inline-block; padding: 1px 6px; border-radius: 3px; color: black; white-space: nowrap; }
 
@@ -97,8 +98,8 @@
 	//	Alarms page:
 	//
 	//		Shows the alarm state published to Kafka by the Phoebus alarm servers, i.e.
-	//		the same content as the Phoebus alarm table, and the errors published to Kafka
-	//		by the Console Supervisors of all ots instances.
+	//		the same content as the Phoebus alarm table. An alarm can have a text, e.g. the
+	//		ots error that raised the alarm of Mu2e:ots:errors (see addDescriptionCell).
 	//
 	//		Users with expert permission level can acknowledge (or unacknowledge) alarms:
 	//		the command is sent through Kafka to the Phoebus alarm server, as Phoebus does,
@@ -118,7 +119,8 @@
 	//
 	//		The Alarm History tab shows what the alarm logger (mu2e-dcs apps/AlarmLogger) saved
 	//		from Kafka to the archiver database: the commands (who acknowledged what, and when),
-	//		the alarm state changes of the pvs, and the changes of the alarm configuration.
+	//		the alarm state changes of the pvs, the changes of the alarm configuration, and the
+	//		texts of the alarms (e.g., the ots errors).
 	//
 	//		The requests are handled by a Slow Controls Dashboard Supervisor, so this page
 	//		must be opened with its urn parameter, e.g. /WebPath/html/KafkaAlarms.html?urn=282
@@ -129,7 +131,6 @@
 	//		selectTopic(topic)
 	//		poll()
 	//		alarmsHandler(req, reqParam, errStr)
-	//		errorsHandler(req, reqParam, errStr)
 	//		selectHistoryType(type)
 	//		historyTableHandler(req, reqParam, errStr)
 	//		selectView(view)
@@ -142,8 +143,8 @@
 	var HISTORY_REFRESH_PERIOD_MS = 10000; //the alarm history is read from the database
 	var SEVERITIES 			= ["MAJOR", "MINOR", "INVALID", "UNDEFINED"];
 
-	var _tab 				= "alarms"; //or "errors" or "history"
-	var _historyType 		= "commands"; //or "states" or "configs"
+	var _tab 				= "alarms"; //or "history"
+	var _historyType 		= "commands"; //or "states", "configs" or "texts"
 	var _topic 				= ""; //selected alarm configuration, or "" for all
 	var _pollTimer 			= 0;
 	var _requestPending 	= false;
@@ -186,7 +187,6 @@
 		_tab = tab;
 		if(window.closeChart) closeChart();
 		document.getElementById("tab-alarms").className = "tab" + (tab == "alarms" ? " selected" : "");
-		document.getElementById("tab-errors").className = "tab" + (tab == "errors" ? " selected" : "");
 		document.getElementById("tab-history").className = "tab" + (tab == "history" ? " selected" : "");
 		document.getElementById("historyControls").style.display = tab == "history" ? "inline" : "none";
 		_requestPending = false; //the response of the other tab is dropped
@@ -200,8 +200,7 @@
 
 		var headers = tab == "alarms" ?
 			["Severity", "PV", "Description", "Alarm Time", "Alarm Value", "Alarm Status", "Current Value", "Current Severity", "Current Status", "Configuration"] :
-			(tab == "history" ? HISTORY_HEADERS[_historyType] :
-			["Time", "Type", "Subsystem", "Gateway", "Source", "Message", "Repeats", "Location"]);
+			HISTORY_HEADERS[_historyType];
 		var row = document.getElementById("tableHead");
 		row.textContent = "";
 		if(tab == "alarms")
@@ -292,15 +291,10 @@
 				alarmsHandler, {tab: _tab, query: _alarmQuery, view: _view} /*reqParam*/, 0 /*progressHandler*/,
 				true /*callHandlerOnErr*/, true /*doNotShowLoadingOverlay*/);
 		}
-		else if(_tab == "history")
+		else
 			DesktopContent.XMLHttpRequest("Request?RequestType=getKafkaAlarmHistory",
 				"type=" + _historyType + "&filter=" + filter + "&maxRows=500",
 				historyTableHandler, {tab: _tab, type: _historyType} /*reqParam*/, 0 /*progressHandler*/,
-				true /*callHandlerOnErr*/, true /*doNotShowLoadingOverlay*/);
-		else
-			DesktopContent.XMLHttpRequest("Request?RequestType=getKafkaOtsErrors",
-				"filter=" + filter + "&maxRows=500",
-				errorsHandler, _tab /*reqParam*/, 0 /*progressHandler*/,
 				true /*callHandlerOnErr*/, true /*doNotShowLoadingOverlay*/);
 	} //end poll()
 
@@ -413,6 +407,52 @@
 	} //end addLiveValueCell()
 
 	//=====================================================================================
+	//addDescriptionCell ~~
+	//	the description and, for an alarm with a text pv (e.g., the last ots error for
+	//	Mu2e:ots:errors), the text of the alarm. The text is shown only if it was written
+	//	when the alarm was raised, so that the text of an older alarm is never shown as
+	//	the text of this one. A text written later (e.g., an error after the one that
+	//	raised a latched alarm) is shown as the most recent text.
+	var ALARM_TEXT_TOLERANCE_S = 2; //the text is written just before the alarm pv
+	function addDescriptionCell(row, alarm)
+	{
+		var cell = addCell(row, alarm.description);
+		if(alarm.textPv === undefined || !alarm.severity || alarm.severity == "OK") return cell;
+
+		function addText(str, title, dim)
+		{
+			var text = cell.appendChild(document.createElement("div"));
+			text.className = "alarmText";
+			text.textContent = str;
+			text.title = title;
+			if(dim) text.style.opacity = 0.6;
+		}
+
+		var hasText = alarm.liveTextState == "connected" && alarm.liveTextValue !== "" &&
+			alarm.liveTextTime > 0;
+		var isAlarmText = hasText &&
+			Math.abs(alarm.liveTextTime - alarm.time) <= ALARM_TEXT_TOLERANCE_S;
+		var isNewerText = hasText && alarm.liveTextTime > alarm.time + ALARM_TEXT_TOLERANCE_S;
+
+		if(alarm.alarmText) //from the history of the texts
+			addText(alarm.alarmText, "Text of the alarm, from pv " + alarm.textPv +
+				" (written " + getTimeString(alarm.alarmTextTime) + ")");
+		else if(isAlarmText)
+			addText(alarm.liveTextValue, "Text of the alarm, from pv " + alarm.textPv +
+				" (written " + getTimeString(alarm.liveTextTime) + ")");
+		else
+			addText("(no text for this alarm)", "Pv " + alarm.textPv + ": " +
+				(alarm.liveTextState != "connected" ? alarm.liveTextState :
+				"no text was recorded when the alarm was raised"), true /*dim*/);
+
+		if(isNewerText)
+			addText("most recent: " + alarm.liveTextValue, "Most recent text in pv " +
+				alarm.textPv + " (written " + getTimeString(alarm.liveTextTime) +
+				"), after the alarm was raised", true /*dim*/);
+		return cell;
+	} //end addDescriptionCell()
+
+	//=====================================================================================
 	//addCheckCell ~~
 	//	the checkbox to select the alarm (or node) for acknowledge
 	function addCheckCell(row, path, selectedPaths)
@@ -503,7 +543,7 @@
 				openChart({name: alarm.pv, description: alarm.description}); }; })(alarm);
 			addSeverityCell(row, alarm.severity);
 			addCell(row, alarm.pv, "nowrap").title = alarm.path;
-			addCell(row, alarm.description);
+			addDescriptionCell(row, alarm);
 			addCell(row, getTimeString(alarm.time), "nowrap");
 			addCell(row, alarm.value);
 			addCell(row, alarm.message, "nowrap");
@@ -576,7 +616,10 @@
 			toggle.className = "toggle";
 			nameCell.appendChild(document.createElement("span")).textContent = node.isNode ? node.name : node.pv;
 
-			addCell(row, node.description);
+			if(node.isNode)
+				addCell(row, node.description);
+			else
+				addDescriptionCell(row, node);
 			if(node.isNode)
 			{
 				row.className = "pvRow nodeRow";
@@ -755,46 +798,17 @@
 	} //end sendAcknowledge()
 
 	//=====================================================================================
-	function errorsHandler(req, reqParam, errStr)
-	{
-		var json = getResponse(req, errStr);
-		if(!json || reqParam != _tab) return;
-
-		var body = document.createElement("tbody");
-		body.id = "tableBody";
-		for(var i = 0; i < json.errors.length; ++i)
-		{
-			var record = json.errors[i].record;
-			var row = body.insertRow(-1);
-			addCell(row, getTimeString(record.time || json.errors[i].kafkaTime), "nowrap");
-			addSeverityCell(row, record.type);
-			addCell(row, record.subsystem, "nowrap");
-			addCell(row, record.gateway, "nowrap");
-			addCell(row, record.source, "nowrap").title = "host " + record.host + ", pid " + record.pid;
-			addCell(row, record.message, "msg");
-			addCell(row, record.repeats ? record.repeats : "").title = "Number of identical errors suppressed before this one";
-			addCell(row, (record.file || "") + (record.line ? ":" + record.line : ""), "path");
-		}
-		var oldBody = document.getElementById("tableBody");
-		oldBody.parentNode.replaceChild(body, oldBody);
-
-		document.getElementById("summary").textContent = !json.enabled ? "" :
-			(!json.loaded ? "Loading topic " + json.errorTopic + "..." :
-			("Showing " + json.errors.length + " of the last " + json.cachedCount +
-			" ots errors in topic " + json.errorTopic + ", newest first."));
-	} //end errorsHandler()
-
-	//=====================================================================================
 	//	table headers of the alarm history, in the order of the columns shown (see historyTableHandler)
 	var HISTORY_HEADERS = {
 		commands: ["Time", "Command", "User", "Host", "Configuration", "Path"],
 		states:   ["Time", "Severity", "PV", "Alarm Time", "Alarm Value", "Alarm Status", "Current Severity", "Current Status", "Configuration", "Path"],
-		configs:  ["Time", "Action", "User", "Host", "Configuration", "Path", "Value"]
+		configs:  ["Time", "Action", "User", "Host", "Configuration", "Path", "Value"],
+		texts:    ["Time", "PV", "Text"]
 	};
 
 	//=====================================================================================
 	//selectHistoryType ~~
-	//	type is commands, states or configs
+	//	type is commands, states, configs or texts
 	function selectHistoryType(type)
 	{
 		_historyType = type;
@@ -819,6 +833,12 @@
 
 			var row = body.insertRow(-1);
 			addCell(row, getTimeString(record.time), "nowrap");
+			if(_historyType == "texts") //e.g. the ots errors, time of the text pv
+			{
+				addCell(row, record.pv, "nowrap");
+				addCell(row, record.text, "msg");
+				continue;
+			}
 			if(_historyType == "states")
 			{
 				addSeverityCell(row, record.severity);
@@ -843,12 +863,14 @@
 		var oldBody = document.getElementById("tableBody");
 		oldBody.parentNode.replaceChild(body, oldBody);
 
-		var what = {commands: "alarm commands", states: "alarm state changes", configs: "alarm configuration changes"}[_historyType];
+		var what = {commands: "alarm commands", states: "alarm state changes", configs: "alarm configuration changes",
+			texts: "alarm texts"}[_historyType];
 		document.getElementById("summary").textContent = json.problem ? "" :
 			("Showing the last " + json.rows.length + " " + what +
 			(document.getElementById("filter").value ? " that match the filter" : "") +
 			(json.rows.length >= json.maxRows ? " (there may be more)" : "") + ", newest first." +
-			(_historyType == "states" ? " Only the most recent state changes are searched." : ""));
+			(_historyType == "states" || _historyType == "texts" ? " Only the most recent " +
+				(_historyType == "states" ? "state changes" : "texts") + " are searched." : ""));
 	} //end historyTableHandler()
 
 	</script>
@@ -859,8 +881,7 @@
 	<div id="header">
 		<span id="title">Alarms</span>
 		<span id="tab-alarms" class="tab" onclick="selectTab('alarms')">Phoebus Alarms</span>
-		<span id="tab-errors" class="tab" onclick="selectTab('errors')">ots Errors</span>
-		<span id="tab-history" class="tab" onclick="selectTab('history')" title="Who acknowledged what and when, alarm state changes and alarm configuration changes, as saved by the alarm logger">Alarm History</span>
+		<span id="tab-history" class="tab" onclick="selectTab('history')" title="Who acknowledged what and when, alarm state changes, alarm configuration changes and alarm texts (e.g., the ots errors), as saved by the alarm logger">Alarm History</span>
 		<span id="status"></span>
 	</div>
 	<div id="topics"></div>
@@ -879,6 +900,7 @@
 			<label title="Commands sent to the alarm servers (e.g., acknowledge), with user and host"><input type="radio" name="historyType" checked onchange="selectHistoryType('commands')"> commands</label>
 			<label title="Alarm state changes of the pvs"><input type="radio" name="historyType" onchange="selectHistoryType('states')"> state changes</label>
 			<label title="Changes of the alarm configuration (e.g., pv added, limits or enable changed)"><input type="radio" name="historyType" onchange="selectHistoryType('configs')"> configuration changes</label>
+			<label title="Texts of the alarms (e.g., the ots errors, as in pv Mu2e:ots:errors:msg), with the time they were written"><input type="radio" name="historyType" onchange="selectHistoryType('texts')"> texts</label>
 		</span>
 		<input type="text" id="filter" placeholder="filter text..." oninput="poll()">
 	</div>
