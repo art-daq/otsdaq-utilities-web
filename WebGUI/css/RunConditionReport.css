@@ -1,0 +1,74 @@
+/* Run Condition Report (RunConditionReport.html) */
+
+body { background: #5a4d3f; color: rgb(255, 230, 204); font-family: sans-serif; padding: 12px; }
+h1 { margin: 0 0 12px 0; }
+h2 { color: orange; margin: 24px 0 4px 0; }
+h2 .createTime { font-size: 14px; color: rgb(255, 230, 204); }
+nav a { color: rgb(180, 207, 237); margin-right: 14px; }
+.error { color: #f66; }
+
+a.top, a.tool { color: rgb(180, 207, 237); font-size: 13px; font-weight: normal;
+	margin-left: 14px; text-decoration: none; cursor: pointer; }
+a.tool:hover, a.top:hover { text-decoration: underline; }
+
+/* top search / filter bar, stays visible while scrolling */
+.bar { position: sticky; top: 0; z-index: 2; background: #5a4d3f; padding: 6px 0;
+	display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bar input { width: 260px; padding: 3px 6px; font-family: monospace; }
+.bar button { cursor: pointer; }
+/* (x) inside the search and filter boxes empties that box only */
+.clearableInput { position: relative; display: inline-flex; align-items: center; }
+.bar .clearableInput input { padding-right: 22px; }
+.bar .clearInput { position: absolute; right: 3px; border: none; background: none; padding: 0 3px;
+	font-size: 16px; line-height: 1; color: #666; }
+.bar .clearInput:hover { color: #000; }
+.barLineBreak { flex-basis: 100%; height: 0; }
+/* index of the subsystem boxes, in the sticky bar so it is always one click away */
+#subsystemLinks .indexLabel { font-size: 13px; margin-right: 10px; }
+.barTip { font-size: 13px; color: rgb(180, 207, 237); font-style: italic; }
+#searchStatus, .hits { font-size: 13px; color: rgb(180, 207, 237); }
+.hits { margin-left: 14px; font-weight: normal; }
+
+/* help pop-up shown on page load */
+#helpPopUp { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 3;
+	width: min(640px, 90vw); max-height: 80vh; overflow: auto; background: #2e2720;
+	border: 1px solid rgb(180, 207, 237); border-radius: 8px; padding: 12px 18px;
+	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); font-size: 14px; line-height: 1.4; }
+#helpPopUp h3 { margin: 0 0 6px 0; color: orange; }
+#helpPopUp ul { padding-left: 20px; margin: 6px 0 10px 0; }
+#helpPopUp li { margin-bottom: 6px; }
+#helpPopUp code { color: #d8e8a8; word-break: break-all; }
+#helpPopUp button { float: right; cursor: pointer; }
+
+/* one box per subsystem, copy button in its top-right corner */
+.box { position: relative; }
+.copy { position: absolute; top: 6px; right: 8px; z-index: 1; background: rgba(0, 0, 0, 0.4);
+	color: rgb(180, 207, 237); border: 1px solid rgba(180, 207, 237, 0.4);
+	border-radius: 4px; padding: 3px 5px; cursor: pointer; line-height: 0; }
+.copy:hover { background: rgba(0, 0, 0, 0.6); }
+.copy.done { color: #8f8; }
+
+/* collapsible JSON tree */
+.tree { background: rgba(0, 0, 0, 0.3); padding: 8px 12px; border-radius: 6px;
+	font-family: monospace; font-size: 12px; line-height: 1.5; }
+.tree details > div { margin-left: 1.6em; border-left: 1px solid rgba(255, 230, 204, 0.15);
+	padding-left: 6px; }
+.tree summary { cursor: pointer; list-style: none; }
+.tree summary::before { content: '\25B8'; display: inline-block; width: 1.1em; color: rgb(180, 207, 237); }
+.tree details[open] > summary::before { content: '\25BE'; }
+.tree .key { color: rgb(255, 183, 74); }
+.tree .number { color: #9fd3ff; }
+.tree .string { color: #d8e8a8; }
+.tree .boolean { color: #f3a6ff; }
+.tree .null { color: #999; font-style: italic; }
+.tree .count { color: #aaa; font-size: 11px; margin-left: 6px; }
+.tree .leaf { padding-left: 1.1em; word-break: break-all; white-space: pre-wrap; }
+.tree .leaf { cursor: pointer; }
+.tree .leaf:hover { background: rgba(255, 255, 255, 0.07); }
+/* the last clicked line: kept in place on screen when the search or filter is cleared */
+.tree .scrollAnchor { box-shadow: inset 3px 0 0 rgb(180, 207, 237); }
+.tree .leaf.copied { background: rgba(120, 255, 120, 0.3); }
+.tree .leaf.copied::after { content: attr(data-copied-message); color: #8f8; }
+.tree pre.raw { white-space: pre-wrap; word-break: break-all; margin: 0; }
+.tree .hit { background: rgba(255, 255, 0, 0.25); border-radius: 3px; }
+.tree .hit.currentHit { background: rgba(255, 150, 0, 0.6); outline: 1px solid orange; }
