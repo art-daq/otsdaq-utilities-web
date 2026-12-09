@@ -94,6 +94,7 @@
 			.sectionHeader {
 				font-size: 20px;
 				margin-left: 10px;
+				white-space: nowrap;
 				text-shadow: 0.1em 0.1em 0.2em black;
 			}
 
@@ -343,6 +344,9 @@
 			#filterArea {
 				padding: 8px 10px;
 				margin-bottom: 40px;
+				white-space: nowrap; /*keep the filters on one line; scroll inside the box when the window is narrow*/
+				overflow-x: auto;
+				overflow-y: hidden;
 				border: 2px solid rgba(0,0,0,0.6);
 				border-radius: 5px;
 				background-color: rgba(0,0,0,0.5);
