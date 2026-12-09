@@ -583,9 +583,6 @@ SubsystemSquares.create = function() {
 
 				SubsystemSquares.system.isRed = isRed;
 
-				//mouse-over: keep click hint on first line, then system error (if any) on a new line
-				localSetSquareTitle(sdivs[i], SubsystemSquares.system.error);
-
 				els = sdivs[i].getElementsByClassName("subsystem_name");
 				els[0].innerText = "Primary Gateway";
 
@@ -622,6 +619,14 @@ SubsystemSquares.create = function() {
 							SubsystemSquares.decodeDetail(SubsystemSquares.system.activeFsmStatus):
 							(statusString == "Running" && SubsystemSquares.system.runNumber?
 								SubsystemSquares.system.runNumber:""));
+				}
+
+				//mouse-over: keep click hint on first line, then the detail lines and system error (if any), like the subsystem squares
+				{
+					let primaryDetail = sdivs[i].getElementsByClassName("subsystem_detail")[0].getAttribute("data-copytext") || "";
+					let primaryError = SubsystemSquares.system.error || "";
+					localSetSquareTitle(sdivs[i], primaryDetail +
+						((primaryDetail != "" && primaryError != "")?"\n\n":"") + primaryError);
 				}
 
 				//progress bar during transition
@@ -810,8 +815,9 @@ SubsystemSquares.create = function() {
 			}
 			detailEl.style.color = detailColor;
 			detailEl.style.textShadow = "1px 1px black";
-			detailEl.setAttribute("data-copytext",
-				line1 + ((line2 && line2 != "")?" - " + line2:"")); //full text for copy-to-clipboard
+			var copyText = line1 + ((line2 && line2 != "")?" - " + line2:"");
+			detailEl.setAttribute("data-copytext", copyText); //full text for copy-to-clipboard
+			detailEl.title = "Click to copy detail text." + ((copyText != "")?"\n\n" + copyText:""); //mouse-over shows the full detail
 			var lineEls = detailEl.getElementsByClassName("subsystem_detail_line");
 			lineEls[0].innerText = line1;
 			lineEls[1].innerText = line2; //empty line keeps its height, so state stays put
