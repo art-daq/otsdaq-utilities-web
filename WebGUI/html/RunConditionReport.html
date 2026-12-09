@@ -1,0 +1,72 @@
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Run conditions</title>
+
+	<!--
+		Run Condition Report: full per-subsystem condition record of one run, as stored in
+		the Run Log database. Opened from RunDbViewer (click a run's conditions) with URL
+		parameters: urn, run, runInfoPluginName, runInfoPluginUID, CookieCode.
+		The data comes from the RunDbViewer supervisor request RunConditionJson.
+	-->
+
+	<link rel="stylesheet" type="text/css" href="/WebPath/css/RunConditionReport.css">
+	<script type="text/JavaScript" src="/WebPath/js/RunConditionReport.js"></script>
+</head>
+
+<body onload="RunConditionReport.init()">
+	<h1 id="top">Run conditions</h1>
+	<div class="bar">
+		<span class="clearableInput">
+			<input id="searchBox" placeholder="search (reveal all matches)"
+				onkeydown="RunConditionReport.searchKeyDown(event)">
+			<button class="clearInput" title="Clear the search"
+				onclick="RunConditionReport.clearSearch()">&times;</button>
+		</span>
+		<button onclick="RunConditionReport.runSearch()">search</button>
+		<button title="Previous match (Shift+Enter)" onclick="RunConditionReport.goToHit(-1)">&#9650;</button>
+		<button title="Next match (Enter)" onclick="RunConditionReport.goToHit(1)">&#9660;</button>
+		<span id="searchStatus"></span>
+		<span class="clearableInput">
+			<input id="filterBox" placeholder="filter what is shown"
+				oninput="RunConditionReport.scheduleFilter()">
+			<button class="clearInput" title="Clear the filter"
+				onclick="RunConditionReport.clearFilterBox()">&times;</button>
+		</span>
+		<button title="How this page works" onclick="RunConditionReport.showHelp(true)">?</button>
+		<span class="barLineBreak"></span>
+		<button onclick="RunConditionReport.clearSearchAndFilter()">clear search and filter</button>
+		<span class="barTip">Tip: click a line first to mark as the scroll focus, and clearing will keep that line in view.</span>
+		<span class="barLineBreak"></span>
+		<nav id="subsystemLinks"><span class="indexLabel">Jump to:</span></nav>
+	</div>
+	<div id="helpPopUp" style="display:none">
+		<h3>Run conditions: how this page works</h3>
+		<ul>
+			<li><b>Boxes:</b> one box per subsystem, with the conditions saved in the Run Log
+				database for this run. Click a line with a small arrow to open or close it.
+				<i>expand all</i>, <i>collapse all</i> and <i>raw</i> act on one box.</li>
+			<li><b>Search:</b> looks through everything, also what is closed, opens the way to
+				each match and highlights it. The count shows which match you are on
+				(for example 3 of 352). Use &#9650; and &#9660;, or Enter and Shift+Enter, to
+				step through the matches.</li>
+			<li><b>Filter:</b> hides the shown lines that do not match. It does not open
+				anything, so search or expand first, then filter. After a search, the filter
+				keeps only the search matches that also contain the filter text.</li>
+			<li><b>Copy one value:</b> point at a value line to see its full path and value, and click to copy it, like
+				<code>CFO/config/software_versions/environment = tdaq-develop</code>, ready to
+				paste into Slack or the logbook.</li>
+			<li><b>Copy a box:</b> the icon at the top right of a box copies what the box
+				currently shows (open lines and filter respected).</li>
+			<li><b>Scroll focus:</b> click a line to mark as the scroll focus (a blue mark on its left);
+				when you clear the search or filter, the page keeps that line where it was on screen.</li>
+			<li><b>&times;</b> in a box empties that box only; <b>clear search and filter</b> empties both.</li>
+		</ul>
+		<label><input type="checkbox" id="helpDoNotShowAgain"> Do not show this again on page load</label>
+		<button onclick="RunConditionReport.hideHelp()">close</button>
+	</div>
+	<div id="subsystemSections"><p id="loadingMessage">Loading...</p></div>
+</body>
+
+</html>

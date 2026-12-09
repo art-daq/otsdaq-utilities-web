@@ -1780,8 +1780,11 @@
 
 			<div class='clearDiv'></div>
 
-			<!-- <br>
-			<center><input class='prefBtn' type='submit' value='Save Preferences' onmouseup='saveGenPreferences(event); return false;' /></center> -->
+			<br>
+			<center>
+				<input class='prefBtn' type='submit' value='Save Preferences'
+					   onmouseup='saveGenPreferences(); event.stopPropagation(); return false;' />
+			</center>
 
 		</div> <!-- end genPreferences -->
 
