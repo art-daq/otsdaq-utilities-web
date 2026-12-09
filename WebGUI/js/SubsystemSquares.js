@@ -74,6 +74,7 @@ SubsystemSquares.create = function() {
 	//for display
 	var _MARGIN = 10;
 	var _DETAIL_HEIGHT = 17; //px, height of one line of detail text at bottom of square (must match .subsystem_detail_line in css)
+	var _STATUS_OFFSET = 43; //px, from the bottom of a square to the top of the state text (fits the 26px .subsystem_status font in css)
 
 	var _needEventListeners = true;
 
@@ -338,6 +339,7 @@ SubsystemSquares.create = function() {
 
 		//Now resize all squares
 		var www, hhh;
+		var columnsUsedInRow = 0; //columns already taken in the current row (the primary square takes extraWidths+1)
 		var redrawMode;
 		var els, el;
 		for(var i=0; i<sdivs.length; ++i)
@@ -350,6 +352,14 @@ SubsystemSquares.create = function() {
 
 			sdivs[i].style.width = www + "px";
 			sdivs[i].style.height = hhh + "px";
+
+			//start each row on a new line: floats alone let a square slip into a gap left when red-bordered squares
+			//	round to a slightly different height (borders snap to screen pixels, margins do not), pushing later rows out of view
+			var squareColumnCount = (i == 0) ? (extraWidths + 1) : 1;
+			if(columnsUsedInRow + squareColumnCount > cols)
+				columnsUsedInRow = 0;
+			sdivs[i].style.clear = (columnsUsedInRow == 0) ? "left" : "none";
+			columnsUsedInRow += squareColumnCount;
 
 			redrawMode = 0; //no words
 			if(www > 150 && hhh > 150)
@@ -371,7 +381,7 @@ SubsystemSquares.create = function() {
 			els[0].style.display = (redrawMode > 1)?"block":"none";
 			els = sdivs[i].getElementsByClassName("subsystem_status");
 			// els[0].style.display = redrawMode?"block":"none";
-			els[0].style.top = (hhh - 1*_MARGIN - 35) + "px"; //adjusted in displayStatus() when detail is shown
+			els[0].style.top = (hhh - 1*_MARGIN - _STATUS_OFFSET) + "px"; //adjusted in displayStatus() when detail is shown
 
 		} //end square resize loop
 
@@ -806,7 +816,7 @@ SubsystemSquares.create = function() {
 			lineEls[0].innerText = line1;
 			lineEls[1].innerText = line2; //empty line keeps its height, so state stays put
 			detailEl.style.display = showDetail?"block":"none";
-			statusEl.style.top = ((parseInt(square.style.height)|0) - 1*_MARGIN - 35 -
+			statusEl.style.top = ((parseInt(square.style.height)|0) - 1*_MARGIN - _STATUS_OFFSET -
 					(showDetail?2*_DETAIL_HEIGHT:0)) + "px";
 		} //end localDisplayDetail()
 
