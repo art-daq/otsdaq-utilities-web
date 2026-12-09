@@ -96,7 +96,7 @@
 		.subsystem_status {
 			position: relative;
 			margin-left: 5px;
-			font-size: 20px;
+			font-size: 26px; /* state text (Configured, Failed, ...); must match _STATUS_OFFSET in js */
 			white-space: nowrap;
 		}
 
