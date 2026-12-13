@@ -63,8 +63,8 @@
 
 		/* the Agents tab: one card for each note, written for the shifter to read, instead of the table */
 		#notes 				{ display: none; padding: 10px 12px 20px 12px; max-width: 1100px; }
-		body.agentsTab #notes { display: block; }
-		body.agentsTab table { display: none; }
+		body.cardsTab #notes { display: block; }
+		body.cardsTab table { display: none; }
 		.noteCard 			{ margin: 0 0 12px 0; padding: 10px 16px 8px 16px; background-color: white; border: 1px solid rgb(215, 220, 228);
 							  border-left: 5px solid rgb(120, 80, 180); border-radius: 4px; }
 		.noteCard.note-warning { border-left-color: rgb(245, 180, 50); }
@@ -82,6 +82,24 @@
 		.noteToggle 		{ display: inline-block; margin-top: 8px; font-size: 13px; color: rgb(0, 76, 151); cursor: pointer; user-select: none; }
 		.noteToggle:hover 	{ text-decoration: underline; }
 		.noteDetails 		{ margin-top: 6px; padding-top: 8px; border-top: 1px solid rgb(230, 232, 236); font-family: 'Inconsolata', monospace; font-size: 14px; }
+
+		/* the Known Issues tab: one card for each issue, in its latest version, colored by severity */
+		#knownIssuesControls { display: none; }
+		body.knownIssuesTab #knownIssuesControls { display: inline; }
+		body.knownIssuesTab #onlyAreaLabel { display: none !important; } /* issues are not about an ots area */
+		.noteCard.issue-high 	{ border-left-color: rgb(205, 55, 40); }
+		.noteCard.issue-medium 	{ border-left-color: rgb(245, 140, 40); }
+		.noteCard.issue-low 	{ border-left-color: rgb(245, 200, 60); }
+		.noteCard.issue-info 	{ border-left-color: rgb(150, 160, 175); }
+		.noteCard.issue-retired { opacity: 0.6; }
+		.kind-high 			{ background-color: rgb(205, 55, 40); color: white; }
+		.kind-medium 		{ background-color: rgb(245, 140, 40); color: white; }
+		.kind-low 			{ background-color: rgb(245, 200, 60); color: rgb(40, 25, 0); }
+		.kind-info 			{ background-color: rgb(225, 228, 232); color: rgb(40, 40, 40); }
+		.issueUnconfirmed 	{ color: rgb(170, 90, 0); font-style: italic; }
+		.issueHistory 		{ margin: 0; padding: 0; list-style: none; }
+		.issueHistory li 	{ margin-bottom: 2px; }
+		.detail a 			{ color: rgb(0, 76, 151); }
 	</style>
 
 	<script type="text/JavaScript" src="/WebPath/js/Globals.js"></script>
@@ -98,6 +116,7 @@
 	//			System Messages	:= the system messages given to the users (OtsSystemMessages)
 	//			Console			:= the warnings and errors of the Console, of ots and artdaq processes (OtsConsole)
 	//			Agents			:= what other writers (e.g. AI agents) publish in the same record format (OtsAgents)
+	//			Known Issues	:= the known problems and what to do about them (OtsKnownIssues, written by daqpy)
 	//
 	//		A record is a JSON object with (at least) the fields v, time, type, source and message, and
 	//		the instance fields subsystem and area, to say which ots it is about. All ots instances
@@ -116,6 +135,17 @@
 	//		instead of the table: the note in a larger font and in full, with the optional fields
 	//		'summary' (a headline) and 'action' (what to do) when the writer gives them, and all the
 	//		other fields (the records it is about, the instance fields, ...) as details on click.
+	//
+	//		The Known Issues tab shows one card for each issue instead of the table. Its topic is compacted
+	//		and keyed by issue id: every change of an issue (created, seen, updated, retired, ...) is a record
+	//		with the full state of the issue and its version, so the page keeps the highest version of each
+	//		id, and the older records are its history (in the details). Retired issues are hidden unless
+	//		'show retired' is checked. The text filter and 'only subsystem' are applied here, to the latest
+	//		versions: 'only subsystem' keeps the issues that name this subsystem (or 'system') among theirs.
+	//		The server shows a topic only if it is listed, e.g.
+	//			export OTS_KAFKA_VIEWER_TOPICS="OtsAgents,OtsKnownIssues"
+	//		Note: the server keeps the last OtsKafkaReader::MAX_RECORDS_PER_TOPIC records, so an issue whose
+	//		latest record is older than that is not shown (the summary says when the cache is full).
 	//
 	//		This page is read-only: nothing is ever written to Kafka.
 	//
@@ -144,6 +174,11 @@
 	//		showTabs(json)
 	//		addRecordRows(body, entry)
 	//		addNoteCard(container, entry)
+	//		foldKnownIssues(entries)
+	//		addKnownIssueCards(container)
+	//		addIssueCard(container, item)
+	//		getKnownIssuesSummary(topicInfo)
+	//		onControlsChange()
 	//		toggleRecord(offset)
 	//		pollAgentNotes()
 	//		agentNotesHandler(req, reqParam, errStr)
@@ -168,6 +203,11 @@
 	var AGENT_NOTES_PERIOD_MS = 10000; //the Agents topic is read this often in the background, for the links
 	var AGENT_NOTES_MAX_ROWS = 500;
 	var JUMP_TARGET_PERIOD_MS = 15000; //how long to look for the record of a clicked link, e.g. while its tab loads
+	var KNOWN_ISSUES_TOPIC 	= "OtsKnownIssues";
+	var KNOWN_ISSUES_MAX_ROWS = 2000; //all the server keeps (OtsKafkaReader::MAX_RECORDS_PER_TOPIC), to see every issue
+	var TOPIC_LABELS 		= {"OtsKnownIssues": "Known Issues"}; //tab labels of the topics the server only names
+	var ISSUE_SEVERITY_ORDER = {high: 0, medium: 1, low: 2, info: 3};
+	var ISSUE_STATUS_ORDER 	= {active: 0, monitoring: 1, retired: 2};
 
 	//The optional file of the site with the record actions. Format:
 	//	{ "actions" : [ {
@@ -211,6 +251,7 @@
 	var _agentNotesState 	= ""; //last offset and count of the Agents topic, to only rebuild the links on change
 	var _notesAboutRecord 	= {}; //map of record id (topic/partition/offset) to the array of agent note entries about it
 	var _jumpTarget 		= undefined; //{topic, offset, time} of a clicked link, until its record is shown
+	var _knownIssueCounts 	= {shown: 0, open: 0, retired: 0, hidden: 0}; //of the Known Issues tab, made when its cards are built
 
 	//=====================================================================================
 	//init ~~
@@ -279,9 +320,15 @@
 			"&filter=" + encodeURIComponent(document.getElementById("filter").value) +
 			"&subsystem=" + encodeURIComponent(document.getElementById("onlySubsystem").checked ? _thisSubsystem : "") +
 			"&area=" + encodeURIComponent(document.getElementById("onlyArea").checked ? _thisArea : "");
+		var sentQuery = query + "&maxRows=" + _maxRows;
+		if(_topic == KNOWN_ISSUES_TOPIC) //all versions of all issues: the filters apply to the latest versions (addKnownIssueCards)
+		{
+			sentQuery = "topic=" + encodeURIComponent(_topic) + "&filter=&subsystem=&area=&maxRows=" + KNOWN_ISSUES_MAX_ROWS;
+			query += "&retired=" + document.getElementById("showRetired").checked;
+		}
 
 		DesktopContent.XMLHttpRequest("Request?RequestType=GetKafkaRecords",
-			query + "&maxRows=" + _maxRows,
+			sentQuery,
 			recordsHandler, {topic: _topic, query: query} /*reqParam*/, 0 /*progressHandler*/,
 			true /*callHandlerOnErr*/, true /*doNotShowLoadingOverlay*/);
 	} //end poll()
@@ -422,7 +469,7 @@
 			tab.setAttribute("data-topic", topic.name);
 			tab.title = "Kafka topic " + topic.name + (topic.error ? " - " + topic.error : "");
 			tab.onclick = (function(name) { return function() { selectTab(name); }; })(topic.name);
-			tab.appendChild(document.createTextNode(topic.label));
+			tab.appendChild(document.createTextNode(TOPIC_LABELS[topic.name] || topic.label));
 			var count = tab.appendChild(document.createElement("span"));
 			count.className = "count";
 			count.textContent = missing ? "(no topic)" : (!topic.loaded ? "(loading)" : "(" + topic.cachedCount + ")");
@@ -646,6 +693,246 @@
 			addRecordActionButtons(detail.appendChild(document.createElement("span")), topic, entry, true /*withLabel*/);
 		}
 	} //end addNoteCard()
+
+	//=====================================================================================
+	//foldKnownIssues ~~
+	//	Returns one item {issue, entry, history} for each issue id of the Known Issues topic:
+	//	the record with the highest version (the current state of the issue), and all the records
+	//	of the id, newest first (the changes). Records without id (e.g. tombstones) are skipped.
+	function foldKnownIssues(entries)
+	{
+		var byId = {}, items = [];
+		for(var i = 0; i < entries.length; ++i)
+		{
+			var record = entries[i].record;
+			if(!record || typeof record.id != "string" || !record.id || record.type == "invalid") continue;
+			var item = byId[record.id];
+			if(!item)
+			{
+				item = byId[record.id] = {issue: record, entry: entries[i], history: []};
+				items.push(item);
+			}
+			item.history.push(entries[i]);
+			if(Number(record.version || 0) > Number(item.issue.version || 0)) //the entries are newest first, so a tie keeps the newest
+			{
+				item.issue = record;
+				item.entry = entries[i];
+			}
+		}
+		return items;
+	} //end foldKnownIssues()
+
+	//=====================================================================================
+	//addKnownIssueCards ~~
+	//	Adds the cards of the Known Issues tab: the latest version of each issue that passes the
+	//	filters, open issues first, then by severity, then the most recently seen first
+	function addKnownIssueCards(container)
+	{
+		var showRetired = document.getElementById("showRetired").checked;
+		var filter = document.getElementById("filter").value.toLowerCase();
+		var subsystem = document.getElementById("onlySubsystem").checked ? _thisSubsystem.toLowerCase() : "";
+		if(subsystem == "trk") subsystem = "tracker"; //as daqpy names it
+
+		var items = foldKnownIssues(_records);
+		var shown = [];
+		_knownIssueCounts = {shown: 0, open: 0, retired: 0, hidden: 0};
+		for(var i = 0; i < items.length; ++i)
+		{
+			var issue = items[i].issue;
+			var retired = issue.status == "retired";
+			if(retired) ++_knownIssueCounts.retired; else ++_knownIssueCounts.open;
+			var subsystems = Array.isArray(issue.subsystems) ? issue.subsystems : [];
+			var hidden = (retired && !showRetired) ||
+				(subsystem && subsystems.indexOf(subsystem) < 0 && subsystems.indexOf("system") < 0) ||
+				(filter && JSON.stringify(issue).toLowerCase().indexOf(filter) < 0);
+			if(hidden) ++_knownIssueCounts.hidden;
+			else shown.push(items[i]);
+		}
+		_knownIssueCounts.shown = shown.length;
+
+		function rank(issue, order) { var r = order[issue]; return r === undefined ? 9 : r; }
+		shown.sort(function(a, b) {
+				return rank(a.issue.status, ISSUE_STATUS_ORDER) - rank(b.issue.status, ISSUE_STATUS_ORDER) ||
+					rank(a.issue.severity, ISSUE_SEVERITY_ORDER) - rank(b.issue.severity, ISSUE_SEVERITY_ORDER) ||
+					Number(b.issue.last_seen || b.issue.updated || 0) - Number(a.issue.last_seen || a.issue.updated || 0);
+			});
+		for(var i = 0; i < shown.length; ++i)
+			addIssueCard(container, shown[i]);
+	} //end addKnownIssueCards()
+
+	//=====================================================================================
+	//addIssueCard ~~
+	//	Adds the card of one known issue: what a shifter reads first, i.e. the title, the summary
+	//	and what to do, and the rest (patterns, agent notes, links, history) as details, shown on click.
+	//	The details are opened by issue id, so they stay open when a new version arrives.
+	//	Note: always use textContent, since the text comes from outside of ots
+	function addIssueCard(container, item)
+	{
+		var topic = KNOWN_ISSUES_TOPIC;
+		var issue = item.issue, entry = item.entry;
+		var open = _openRecords[topic] && _openRecords[topic][issue.id];
+		var severity = getValueString(issue.severity);
+		var status = getValueString(issue.status);
+
+		var card = container.appendChild(document.createElement("div"));
+		card.className = "noteCard recordRow issue-" + (ISSUE_SEVERITY_ORDER[severity] !== undefined ? severity : "info") +
+			(status == "retired" ? " issue-retired" : "") + (isFresh(topic, entry.offset, entry.kafkaTime) ? " fresh" : "");
+		card.setAttribute("data-offset", entry.offset);
+		card.setAttribute("data-time", entry.kafkaTime);
+
+		//head: severity, status, subsystems, confirmed or not, last seen
+		var head = card.appendChild(document.createElement("div"));
+		head.className = "noteHead";
+		addRecordActionButtons(head, topic, entry, false /*withLabel*/);
+		var kindEl = head.appendChild(document.createElement("span"));
+		kindEl.className = "kind kind-" + (ISSUE_SEVERITY_ORDER[severity] !== undefined ? severity : "info");
+		kindEl.textContent = severity || "?";
+		if(status != "active")
+			head.appendChild(document.createElement("span")).textContent = status;
+		var subsystemEl = head.appendChild(document.createElement("span"));
+		subsystemEl.className = "noteSubsystem";
+		subsystemEl.textContent = Array.isArray(issue.subsystems) ? issue.subsystems.join(", ") : getValueString(issue.subsystems);
+		var confirmedEl = head.appendChild(document.createElement("span"));
+		if(issue.confirmed)
+			confirmedEl.textContent = "confirmed by " + getValueString(issue.confirmed_by);
+		else
+		{
+			confirmedEl.className = "issueUnconfirmed";
+			confirmedEl.textContent = "not confirmed by an expert";
+		}
+		if(issue.last_seen)
+			head.appendChild(document.createElement("span")).textContent = "last seen " + getTimeString(issue.last_seen) +
+				(issue.seen_count ? " (" + issue.seen_count + " time" + (issue.seen_count > 1 ? "s" : "") + ")" : "");
+		else
+			head.appendChild(document.createElement("span")).textContent = "not seen yet";
+
+		var titleEl = card.appendChild(document.createElement("div"));
+		titleEl.className = "noteSummary";
+		titleEl.textContent = getValueString(issue.title);
+		var textEl = card.appendChild(document.createElement("div"));
+		textEl.className = "noteText";
+		textEl.textContent = getValueString(issue.summary);
+		if(issue.action)
+		{
+			var actionEl = card.appendChild(document.createElement("div"));
+			actionEl.className = "noteAction";
+			var labelEl = actionEl.appendChild(document.createElement("span"));
+			labelEl.className = "noteLabel";
+			labelEl.textContent = issue.action_scope == "expert" ? "What to do (expert):" : "What to do:";
+			actionEl.appendChild(document.createTextNode(getValueString(issue.action)));
+		}
+		if(status == "retired" && issue.retired_reason)
+		{
+			var retiredEl = card.appendChild(document.createElement("div"));
+			retiredEl.className = "noteText";
+			retiredEl.textContent = "Retired: " + getValueString(issue.retired_reason);
+		}
+
+		var notes = Array.isArray(issue.notes) ? issue.notes : [];
+		var toggleEl = card.appendChild(document.createElement("span"));
+		toggleEl.className = "noteToggle";
+		toggleEl.textContent = (open ? "▾ Hide details" : "▸ Details") +
+			" (" + issue.id + ", version " + getValueString(issue.version) +
+			(notes.length ? ", " + notes.length + " agent note" + (notes.length > 1 ? "s" : "") : "") + ")";
+		toggleEl.onclick = function() { toggleRecord(issue.id); };
+		if(!open) return;
+
+		var detail = card.appendChild(document.createElement("div"));
+		detail.className = "detail noteDetails";
+		function addField(name, value)
+		{
+			var nameEl = detail.appendChild(document.createElement("span"));
+			nameEl.className = "name";
+			nameEl.textContent = name;
+			var valueEl = detail.appendChild(document.createElement("span"));
+			valueEl.className = "value";
+			if(value !== undefined) valueEl.textContent = getValueString(value);
+			return valueEl;
+		}
+		addField("id", issue.id);
+		if(Array.isArray(issue.patterns) && issue.patterns.length)
+			addField("patterns", issue.patterns.join("\n"));
+		if(notes.length)
+		{
+			var notesEl = addField("agent notes");
+			for(var i = 0; i < notes.length; ++i)
+			{
+				var parts = String(notes[i]).split("/");
+				if(parts.length == 3 && parts[0] == AGENTS_TOPIC)
+					addRecordLink(notesEl, "note " + parts[2], "Show this note in the Agents tab", AGENTS_TOPIC, Number(parts[2]));
+				else
+					notesEl.appendChild(document.createTextNode(String(notes[i]) + " "));
+			}
+		}
+		if(Array.isArray(issue.reports) && issue.reports.length)
+			addField("reports", issue.reports.join(", "));
+		if(Array.isArray(issue.links) && issue.links.length)
+		{
+			var linksEl = addField("links");
+			for(var i = 0; i < issue.links.length; ++i)
+			{
+				var url = String(issue.links[i]);
+				if(!/^https?:\/\//i.test(url)) { linksEl.appendChild(document.createTextNode(url + " ")); continue; }
+				var a = linksEl.appendChild(document.createElement("a"));
+				a.href = url;
+				a.target = "_blank";
+				a.rel = "noopener noreferrer";
+				a.textContent = url;
+				linksEl.appendChild(document.createTextNode(" "));
+			}
+		}
+		addField("created", getTimeString(issue.created) + " by " + getValueString(issue.created_by));
+		addField("updated", getTimeString(issue.updated) + " by " + getValueString(issue.updated_by));
+
+		//the changes of the issue, newest first (the records the server keeps)
+		var historyEl = addField("history").appendChild(document.createElement("ul"));
+		historyEl.className = "issueHistory";
+		for(var i = 0; i < item.history.length; ++i)
+		{
+			var r = item.history[i].record;
+			historyEl.appendChild(document.createElement("li")).textContent =
+				getTimeString(r.updated || r.time || item.history[i].kafkaTime) + "  v" + getValueString(r.version) + "  " +
+				getValueString(r.change) + " by " + getValueString(r.updated_by || r.source) +
+				(r.change_note ? ": " + getValueString(r.change_note) : "");
+		}
+		addField("(Kafka)", "topic " + topic + ", offset " + entry.offset + ", key '" + entry.key + "', written " + getTimeString(entry.kafkaTime));
+		if(_recordActions.length)
+		{
+			detail.appendChild(document.createElement("span"));
+			addRecordActionButtons(detail.appendChild(document.createElement("span")), topic, entry, true /*withLabel*/);
+		}
+	} //end addIssueCard()
+
+	//=====================================================================================
+	//getKnownIssuesSummary ~~
+	//	The summary line of the Known Issues tab, from the counts made when its cards were built
+	function getKnownIssuesSummary(topicInfo)
+	{
+		var c = _knownIssueCounts;
+		var text = c.open + " open known issue" + (c.open == 1 ? "" : "s") +
+			(c.retired ? ", " + c.retired + " retired" : "") + ". Showing " + c.shown +
+			(c.hidden ? " (" + c.hidden + " hidden by the filters" + (document.getElementById("showRetired").checked ? "" : " or retired") + ")" : "") +
+			". Click on Details for the patterns, the agent notes and the history.";
+		if(topicInfo && topicInfo.cachedCount >= KNOWN_ISSUES_MAX_ROWS)
+			text += " The server keeps only the last " + KNOWN_ISSUES_MAX_ROWS + " records of the topic: issues not changed or seen since are missing.";
+		return text;
+	} //end getKnownIssuesSummary()
+
+	//=====================================================================================
+	//onControlsChange ~~
+	//	The filter or a checkbox changed: the Known Issues tab filters its cards here right away,
+	//	the other tabs ask the server
+	function onControlsChange()
+	{
+		if(_topic == KNOWN_ISSUES_TOPIC)
+		{
+			showRecords();
+			var summaryEl = document.getElementById("summary");
+			if(summaryEl.className != "problem" && _records.length)
+				summaryEl.textContent = getKnownIssuesSummary();
+		}
+		poll();
+	} //end onControlsChange()
 
 	//=====================================================================================
 	//loadRecordActions ~~
@@ -904,7 +1191,7 @@
 	//=====================================================================================
 	//toggleRecord ~~
 	//	Shows or hides all the fields of the record
-	function toggleRecord(offset)
+	function toggleRecord(offset /*or issue id in the Known Issues tab*/)
 	{
 		if(!_openRecords[_topic]) _openRecords[_topic] = {};
 		if(_openRecords[_topic][offset])
@@ -921,16 +1208,21 @@
 	function showRecords()
 	{
 		var agentsTab = _topic == AGENTS_TOPIC;
-		document.body.classList.toggle("agentsTab", agentsTab);
+		var knownIssuesTab = _topic == KNOWN_ISSUES_TOPIC;
+		document.body.classList.toggle("cardsTab", agentsTab || knownIssuesTab);
+		document.body.classList.toggle("knownIssuesTab", knownIssuesTab);
 		var body = document.createElement("tbody");
 		body.id = "tableBody";
 		var notes = document.createElement("div");
 		notes.id = "notes";
-		for(var i = 0; i < _records.length; ++i)
-			if(agentsTab)
-				addNoteCard(notes, _records[i]);
-			else
-				addRecordRows(body, _records[i], _topic);
+		if(knownIssuesTab)
+			addKnownIssueCards(notes);
+		else
+			for(var i = 0; i < _records.length; ++i)
+				if(agentsTab)
+					addNoteCard(notes, _records[i]);
+				else
+					addRecordRows(body, _records[i], _topic);
 		var oldBody = document.getElementById("tableBody");
 		oldBody.parentNode.replaceChild(body, oldBody);
 		var oldNotes = document.getElementById("notes");
@@ -966,11 +1258,13 @@
 		}
 		else if(!topicInfo.loaded)
 			summaryEl.textContent = "Loading topic " + _topic + "...";
+		else if(_topic == KNOWN_ISSUES_TOPIC)
+			summaryEl.textContent = getKnownIssuesSummary(topicInfo);
 		else
 			summaryEl.textContent = "Showing " + json.records.length + " of " + json.matchedCount + " matching record(s), of the last " +
 				topicInfo.cachedCount + " in topic " + _topic + ", newest first. Click on a record to see all of its fields." +
 				(json.records.length < json.matchedCount ? " Scroll to the bottom to load more." : "");
-		_moreRecords = json.enabled && json.records && json.records.length < json.matchedCount;
+		_moreRecords = json.enabled && json.records && json.records.length < json.matchedCount && _topic != KNOWN_ISSUES_TOPIC;
 
 		//only rebuild the table on change, so that the user can select text
 		var state = reqParam.query + "|" + (topicInfo ? topicInfo.lastOffset + "|" + topicInfo.cachedCount : "") + "|" + json.records.length;
@@ -984,6 +1278,8 @@
 
 		_records = json.records;
 		showRecords();
+		if(_topic == KNOWN_ISSUES_TOPIC && topicInfo && topicInfo.loaded && !(topicInfo.error && !topicInfo.cachedCount))
+			summaryEl.textContent = getKnownIssuesSummary(topicInfo); //the counts are made by showRecords
 	} //end recordsHandler()
 
 	</script>
@@ -997,12 +1293,14 @@
 	</div>
 	<div id="tabs"></div>
 	<div id="controls">
-		<input type="text" id="filter" placeholder="filter text..." oninput="poll()">
+		<input type="text" id="filter" placeholder="filter text..." oninput="onControlsChange()">
 		&nbsp;
 		<label id="onlySubsystemLabel" style="display: none" title="All ots instances write to the same topics. Only show the records of this subsystem.">
-			<input type="checkbox" id="onlySubsystem" onchange="poll()"> only subsystem <b id="onlySubsystemName"></b></label>
+			<input type="checkbox" id="onlySubsystem" onchange="onControlsChange()"> only subsystem <b id="onlySubsystemName"></b></label>
 		<label id="onlyAreaLabel" style="display: none" title="Only show the records of this ots area, i.e. the ots folder this subsystem runs from.">
 			<input type="checkbox" id="onlyArea" onchange="poll()"> only area <b id="onlyAreaName"></b></label>
+		<span id="knownIssuesControls"><label title="Also show the issues that were retired, i.e. solved or no longer seen">
+			<input type="checkbox" id="showRetired" onchange="onControlsChange()"> show retired</label></span>
 		<label title="Stop the updates, e.g. to read"><input type="checkbox" id="pause" onchange="poll()"> pause</label>
 	</div>
 	<div id="summary"></div>
