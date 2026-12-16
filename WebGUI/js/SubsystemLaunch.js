@@ -56,7 +56,7 @@ SubsystemLaunch.errorAlreadyShown = function (err) {
 	return false;
 } //end SubsystemLaunch.errorAlreadyShown()
 
-SubsystemLaunch.SUBSYSTEM_FSM_MODES = ["Follow FSM", "Do Not Halt", "Only Configure"];
+SubsystemLaunch.SUBSYSTEM_FSM_MODES = ["Follow FSM", "Do Not Halt", "Only Configure", "Ignore FSM"];
 
 ////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////
