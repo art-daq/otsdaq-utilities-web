@@ -74,6 +74,7 @@ SubsystemSquares.create = function() {
 	//for display
 	var _MARGIN = 10;
 	var _DETAIL_HEIGHT = 17; //px, height of one line of detail text at bottom of square (must match .subsystem_detail_line in css)
+	var _STATUS_OFFSET = 43; //px, from the bottom of a square to the top of the state text (fits the 26px .subsystem_status font in css)
 
 	var _needEventListeners = true;
 
@@ -338,6 +339,7 @@ SubsystemSquares.create = function() {
 
 		//Now resize all squares
 		var www, hhh;
+		var columnsUsedInRow = 0; //columns already taken in the current row (the primary square takes extraWidths+1)
 		var redrawMode;
 		var els, el;
 		for(var i=0; i<sdivs.length; ++i)
@@ -350,6 +352,14 @@ SubsystemSquares.create = function() {
 
 			sdivs[i].style.width = www + "px";
 			sdivs[i].style.height = hhh + "px";
+
+			//start each row on a new line: floats alone let a square slip into a gap left when red-bordered squares
+			//	round to a slightly different height (borders snap to screen pixels, margins do not), pushing later rows out of view
+			var squareColumnCount = (i == 0) ? (extraWidths + 1) : 1;
+			if(columnsUsedInRow + squareColumnCount > cols)
+				columnsUsedInRow = 0;
+			sdivs[i].style.clear = (columnsUsedInRow == 0) ? "left" : "none";
+			columnsUsedInRow += squareColumnCount;
 
 			redrawMode = 0; //no words
 			if(www > 150 && hhh > 150)
@@ -371,7 +381,7 @@ SubsystemSquares.create = function() {
 			els[0].style.display = (redrawMode > 1)?"block":"none";
 			els = sdivs[i].getElementsByClassName("subsystem_status");
 			// els[0].style.display = redrawMode?"block":"none";
-			els[0].style.top = (hhh - 1*_MARGIN - 35) + "px"; //adjusted in displayStatus() when detail is shown
+			els[0].style.top = (hhh - 1*_MARGIN - _STATUS_OFFSET) + "px"; //adjusted in displayStatus() when detail is shown
 
 		} //end square resize loop
 
@@ -586,6 +596,11 @@ SubsystemSquares.create = function() {
 					str = statusString;
 				if(SubsystemSquares.system.inTransition)
 					str += _dotDotDot;
+				//primary run_number while Running is "Current <type> Number[ from DB]: 123"
+				if(SubsystemSquares.system.redrawMode > 0 && statusString == "Running" &&
+						SubsystemSquares.system.runNumber &&
+						SubsystemSquares.system.runNumber.indexOf("Current ") == 0)
+					str += localRunNumberHtml(SubsystemSquares.system.runNumber);
 				els[0].innerHTML = str;
 
 				//detail lines: line 1 time-in-state, line 2 fsm status (e.g. broadcast progress message)
@@ -710,10 +725,9 @@ SubsystemSquares.create = function() {
 					str = statusString == "Failed"?statusString:SubsystemSquares.subsystems[s].status;
 				if(SubsystemSquares.subsystems[s].progress != "100" && SubsystemSquares.subsystems[s].progress != "0")
 					str += _dotDotDot;
-				els[0].innerHTML = str;
 
 				//detail below status, split into two truncated lines (no horizontal scroll):
-				//	line 1: "Uptime: ..., Time-in-state: ..."  line 2: anything after first " - "
+				//	line 1: "Uptime: ..., Time-in-state: ...[, Run Number: ...]"  line 2: anything after first " - "
 				var detailStr = SubsystemSquares.decodeDetail(SubsystemSquares.subsystems[s].detail);
 				var detailLines = ["",""];
 				var dashIdx = detailStr.indexOf(" - ");
@@ -724,6 +738,19 @@ SubsystemSquares.create = function() {
 				}
 				else
 					detailLines[0] = detailStr;
+
+				//subsystem gateway reports its own run number in detail line 1 while Running
+				if(SubsystemSquares.subsystems[s].redrawMode > 0 && statusString == "Running")
+				{
+					var detailParts = detailLines[0].split(", ");
+					for(var j=0; j<detailParts.length; ++j)
+						if(detailParts[j].indexOf(" Number: ") > 0)
+						{
+							str += localRunNumberHtml(detailParts[j]);
+							break;
+						}
+				}
+				els[0].innerHTML = str;
 				localDisplayDetail(sdivs[i], els[0], SubsystemSquares.subsystems[s].redrawMode, statusString,
 					detailLines[0], detailLines[1]);
 
@@ -738,6 +765,20 @@ SubsystemSquares.create = function() {
 
 			} //end subsystem
 		} //end primary square status loop
+
+		//===========
+		//	run number shown next to "Running" in large white text, number first then run type:
+		//		"Current cosmics_crv Number from DB: 126050" or "cosmics_crv Number: 126050" -> "126050 cosmics_crv"
+		function localRunNumberHtml(runNumberString)
+		{
+			var runNumberMatch = runNumberString.match(/^(?:Current\s+)?(.*?)\s*Number(?:\s+from DB)?:\s*(\S+)\s*$/);
+			if(runNumberMatch)
+				runNumberString = runNumberMatch[2] + (runNumberMatch[1] != ""?" " + runNumberMatch[1]:"");
+			var escapedRunNumberString = runNumberString.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+			return "<span class='subsystem_run_number' style='margin-left: 10px; color: white; " +
+				"font-size: 20px; font-weight: bold; text-shadow: 1px 1px black;'>" +
+				escapedRunNumberString + "</span>";
+		} //end localRunNumberHtml()
 
 		//===========
 		//	title attribute is set at creation with the click hint (single line);
@@ -775,7 +816,7 @@ SubsystemSquares.create = function() {
 			lineEls[0].innerText = line1;
 			lineEls[1].innerText = line2; //empty line keeps its height, so state stays put
 			detailEl.style.display = showDetail?"block":"none";
-			statusEl.style.top = ((parseInt(square.style.height)|0) - 1*_MARGIN - 35 -
+			statusEl.style.top = ((parseInt(square.style.height)|0) - 1*_MARGIN - _STATUS_OFFSET -
 					(showDetail?2*_DETAIL_HEIGHT:0)) + "px";
 		} //end localDisplayDetail()
 

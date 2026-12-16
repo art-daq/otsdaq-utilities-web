@@ -1298,14 +1298,15 @@
 
 			//=====================================================================================
 			//getRunConditionByID ~~
-			//	opens the full per-subsystem condition dump for the run in a new browser tab.
-			//	Served as plain HTML by the supervisor (RunConditionReport) because the
-			//	blobs are ~1 MB and far too large for the XML response path.
+			//	opens the full per-subsystem condition dump for the run in a new browser tab:
+			//	RunConditionReport.html, which requests the records as plain JSON from the
+			//	supervisor (RunConditionJson) because the blobs are ~1 MB and far too large
+			//	for the XML response path.
 			function getRunConditionByID(e)
 			{
 				var urn = DesktopContent._localUrnLid?DesktopContent._localUrnLid:DesktopContent._serverUrnLid;
-				var url = "/urn:xdaq-application:lid=" + urn +
-					"/Request?RequestType=RunConditionReport" +
+				var url = "/WebPath/html/RunConditionReport.html" +
+					"?urn=" + encodeURIComponent(urn) +
 					"&run=" + encodeURIComponent(e.innerText) +
 					"&runInfoPluginName=" + encodeURIComponent(_runInfoPluginName) +
 					"&runInfoPluginUID=" + encodeURIComponent(_runInfoPluginUID) +
