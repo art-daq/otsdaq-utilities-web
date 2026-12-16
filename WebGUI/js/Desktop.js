@@ -1879,6 +1879,13 @@ Desktop.createDesktop = function (security) {
 
 
 				if (!isFromRemoteWindow &&
+					!Desktop.desktop.serverConnected &&
+					Desktop.desktop.login.isNeverLogoutUser()) {
+					//the Gateway is not reachable, so other supervisors can not verify the login;
+					//	a never-logout user account keeps its login and waits for the Gateway to return
+					Debug.log("Ignoring desktop content need for login signal for never-logout user account while disconnected.");
+				}
+				else if (!isFromRemoteWindow &&
 					!document.getElementById("Desktop-loginDiv") &&
 					!Desktop.desktop.login.getSystemBlackout()) {
 					//use login div presence to only logout once
@@ -3185,6 +3192,7 @@ Desktop.XMLHttpRequest = function (requestURL, data, returnHandler, reqIndex) {
 
 	req.onreadystatechange = function () {
 		if (req.readyState == 4) {  //when readyState=4 return complete, status=200 for success, status=400 for fail
+			var keepLoginAndRetry = false; //true when a never-logout user account lost the server connection
 			if (req.status == 200) {
 				//response received
 
@@ -3227,19 +3235,27 @@ Desktop.XMLHttpRequest = function (requestURL, data, returnHandler, reqIndex) {
 				}
 
 				errStr = "Request Failed - Bad Address:\n" + requestURL;
-				window.clearTimeout(Desktop.desktop.checkMailboxTimer);  //stop checking mailbox
-				Desktop.logout();
+				if (Desktop.desktop.login && Desktop.desktop.login.isNeverLogoutUser()) {
+					//never-logout user account: keep the login and keep checking the mailbox,
+					//	so the desktop recovers by itself when the server is back
+					keepLoginAndRetry = true;
+				}
+				else {
+					window.clearTimeout(Desktop.desktop.checkMailboxTimer);  //stop checking mailbox
+					Desktop.logout();
+				}
 			}
 
 			if (errStr != "") {
 				errStr += "\n\n(Try refreshing the page, or alert ots admins if problem persists.)";
-				Debug.log("Error: " + errStr, Debug.HIGH_PRIORITY);
+				Debug.log("Error: " + errStr, keepLoginAndRetry ? Debug.LOW_PRIORITY : Debug.HIGH_PRIORITY);
 				Debug.log("Error occurred from req = " + requestURL);
 
 				req = 0; //force to 0 to indicate error
 
-				Debug.log("The user interface is disconnected from the ots Gateway server.",
-					Debug.HIGH_PRIORITY);
+				Debug.log("The user interface is disconnected from the ots Gateway server." +
+					(keepLoginAndRetry ? " Keeping the login and retrying." : ""),
+					keepLoginAndRetry ? Debug.LOW_PRIORITY : Debug.HIGH_PRIORITY);
 
 				//hide user with lock icon (because it usually looks bad when disconnected)
 				document.getElementById("DesktopDashboard-userWithLock").style.display = "none";

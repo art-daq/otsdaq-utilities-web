@@ -784,6 +784,21 @@ else {
 
             var str = "";
 
+            if ((!usernameWithLock || usernameWithLock == "") &&
+                Desktop.desktop.login.isReadOnlyUser()) {
+                //nobody has lock, and a read-only user account can never take the lock, so no click action
+                str += "<img " +
+                    "src='/WebPath/images/dashboardImages/icon-Settings-Unlock.png' " +
+                    "title='Unlocked! A read-only account can not take the ots Lock." +
+                    (titleStr ? ("\n" + titleStr) : "") +
+                    "'>";
+                el.innerHTML = str;
+                _oldUserNameWithLock = "";
+                _oldOtherSubsystemsWithLock = titleStr;
+                el.style.display = "block";
+                return;
+            }
+
             if (!usernameWithLock || usernameWithLock == "") {
                 //nobody has lock
                 str += "<a href='javascript:" + jsReq + "'" +
