@@ -270,7 +270,7 @@
 		window.addEventListener("scroll", loadMoreAtBottom);
 
 		loadRecordActions();
-		poll(); //the first response gives the topics, and the first one is selected
+		poll(); //the first response gives the topics, and the Agents one (else the first) is selected
 		pollAgentNotes();
 	} //end init()
 
@@ -446,8 +446,10 @@
 		if(_topic == "" && json.topics.length)
 		{
 			_topic = json.topics[0].name;
+			for(var i = 0; i < json.topics.length; ++i) //open in the Agents tab, if there is one
+				if(json.topics[i].name == AGENTS_TOPIC) _topic = AGENTS_TOPIC;
 			_shownState = "";
-			window.setTimeout(poll, 0); //get the records of the first topic right away
+			window.setTimeout(poll, 0); //get the records of the selected topic right away
 		}
 
 		var tabsEl = document.createElement("div");
