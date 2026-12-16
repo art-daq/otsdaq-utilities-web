@@ -1,5 +1,5 @@
 var selectedSecurityChoice_ = "";
-var IDs_ = ['NoSecurity', 'DigestAccessAuthentication'];//, 'ResetSecurityUserData'];//'Kerberos','ResetSecurityUserData'];
+var IDs_ = ['NoSecurity', 'DigestAccessAuthentication', 'SingleSignOn'];//, 'ResetSecurityUserData'];//'Kerberos','ResetSecurityUserData'];
 var selection_ = [];
 INTERVAL_ = 1;
 state_ = document.getElementById("state");
@@ -28,7 +28,7 @@ function init()
 {
 	var windowTooltip = "This is an introduction into the Wiz-Mode Security!" +
 		"\n\n" +
-		"There are currently two options for otsdaq Security:" +
+		"There are currently three options for otsdaq Security:" +
 		"\n\t- <b>No Security:</b>\n<INDENT>" +
 		"Just as it sounds, there will be no login required, and all requests " +
 		"will be treated as though they come from fully priveleged administrators. " +
@@ -43,6 +43,13 @@ function init()
 		"If users associate an email address with their username, then alerts, alarms, and system messages can be sent to a selection of users." +
 		"\n\n" +
 		"This mode is the recommended <i>otsdaq</i> security approach to enable individual user access and accountability." +
+		"</INDENT>" +
+		"\n\t- <b>Single Sign-On:</b>\n<INDENT>" +
+		"This is Digest Access Authentication plus a 'Sign in with SSO' button on the login page. " +
+		"A user who is logged in to the Single Sign-On service gets in as the ots account with the same username, without an ots password. " +
+		"The account must already exist and be active; admin is never let in this way." +
+		"\n\n" +
+		"Selecting it asks for the address of the Single Sign-On service and the client ID and secret shared with it." +
 		"</INDENT>";
 	console.log("init()");
 	DesktopContent.tooltip("Security in the Wiz-Mode",
@@ -265,6 +272,12 @@ function setSecurity(id)
 		console.log("Digest Access Authentication selcted.")
 		selectedSecurityChoice_= 'DigestAccessAuthentication';
 	}
+	else if(id == 'SingleSignOn')
+	{
+		//settings are sent by submitSingleSignOnForm(), not from here
+		openSingleSignOnForm();
+		return;
+	}
 	else if(id == 'Kerberos')
 	{
 		console.log("Kerberos selected.")
@@ -324,6 +337,14 @@ function editSecurityHandler(req)
 	if(!req || !req.responseText.length ||
 			req.responseText.indexOf("Error") >= 0)
 	{
+		if(req && req.responseText.indexOf("Error:") == 0)
+		{
+			//server gave a reason, show it and ask again for what is selected now
+			Debug.log(req.responseText, Debug.HIGH_PRIORITY);
+			selectedSecurityChoice_ = "";
+			makeServerRequest();
+			return;
+		}
 		Debug.log("Action Failed. Invalid Verify Code!", Debug.HIGH_PRIORITY);
 		selectedSecurityChoice_ = "NoSecurity"; //default to NoSecurity
 		showVisualSelection();
@@ -347,9 +368,122 @@ function editSecurityHandler(req)
 		Debug.log("Security was disabled successfully! " +
 				"\n\nNow anyone with the ots normal mode URL will have admin privileges.",
 				Debug.INFO_PRIORITY);
+	else if(selectedSecurityChoice_ == "SingleSignOn")
+	{
+		closeSingleSignOnForm();
+		Debug.log("<b>Single Sign-On</b> was enabled successfully!" +
+				"\n\n NOTE: The Single Sign-On service must hold the same client ID, client secret " +
+				"and return address, or logins will be refused. " +
+				"Usernames and passwords keep working as with Digest Access Authentication.",
+				Debug.INFO_PRIORITY);
+	}
 
 	selectedSecurityChoice_ = req.responseText;
 	console.log(selectedSecurityChoice_);
 	showVisualSelection();
 
 } //end editSecurityHandler()
+
+
+//=====================================================================================
+//openSingleSignOnForm ~~
+//	ask the server for the saved Single Sign-On settings, then show the form
+function openSingleSignOnForm()
+{
+	DesktopContent.XMLHttpRequest("Request?RequestType=getSingleSignOnSettings", "",
+			function(req, reqParam, errStr)
+			{
+				var err = DesktopContent.getXMLValue(req,"Error");
+				if(errStr || err)
+				{
+					Debug.log("Could not get the Single Sign-On settings: " +
+							(errStr?errStr:err), Debug.HIGH_PRIORITY);
+					return;
+				}
+
+				var otsOwner = DesktopContent.getXMLValue(req,"otsOwner") || "";
+				var providerUrl = DesktopContent.getXMLValue(req,"providerUrl") || "";
+				var clientId = DesktopContent.getXMLValue(req,"clientId") || "";
+				var redirectUri = DesktopContent.getXMLValue(req,"redirectUri") || "";
+				var matchBy = DesktopContent.getXMLValue(req,"matchBy") || "username";
+				var hasClientSecret = DesktopContent.getXMLValue(req,"hasClientSecret") == "1";
+
+				//suggest values when nothing is saved yet
+				if(providerUrl == "" && otsOwner != "")
+					providerUrl = "https://otsdaq-dev.fnal.gov/deployment-login/" +
+						otsOwner + "/.well-known/openid-configuration";
+				if(clientId == "" && otsOwner != "")
+					clientId = "ots-" + otsOwner;
+				if(redirectUri == "") //normal mode is usually on the same port as wiz mode
+					redirectUri = window.location.protocol + "//" + window.location.host +
+						"/urn:xdaq-application:lid=200/OIDCCallback";
+
+				document.getElementById("singleSignOnProviderUrl").value = providerUrl;
+				document.getElementById("singleSignOnClientId").value = clientId;
+				document.getElementById("singleSignOnRedirectUri").value = redirectUri;
+				document.getElementById("singleSignOnMatchBy").value = matchBy;
+				document.getElementById("singleSignOnClientSecret").value = "";
+				document.getElementById("singleSignOnClientSecretNote").innerHTML =
+					hasClientSecret?
+					"A secret is saved (it is never shown). Leave empty to keep it.":
+					"No secret is saved yet.";
+
+				document.getElementById("singleSignOnForm").style.display = "block";
+			},
+			undefined /*reqParam*/,
+			undefined /*progressHandler*/,
+			true /*callHandlerOnErr*/);
+} //end openSingleSignOnForm()
+
+//=====================================================================================
+function closeSingleSignOnForm()
+{
+	document.getElementById("singleSignOnForm").style.display = "none";
+	document.getElementById("singleSignOnClientSecret").value = "";
+} //end closeSingleSignOnForm()
+
+//=====================================================================================
+//generateSingleSignOnClientSecret ~~
+//	fill the secret field with 64 random hex characters, shown so that it can be
+//	copied to the Single Sign-On service
+function generateSingleSignOnClientSecret()
+{
+	var randomBytes = new Uint8Array(32);
+	window.crypto.getRandomValues(randomBytes);
+	var clientSecret = "";
+	for(var i = 0; i < randomBytes.length; ++i)
+		clientSecret += (randomBytes[i] < 16?"0":"") + randomBytes[i].toString(16);
+
+	document.getElementById("singleSignOnClientSecret").value = clientSecret;
+	document.getElementById("singleSignOnClientSecretNote").innerHTML =
+		"New secret. Copy it to the Single Sign-On service before saving; it is not shown again.";
+} //end generateSingleSignOnClientSecret()
+
+//=====================================================================================
+function submitSingleSignOnForm()
+{
+	var providerUrl = document.getElementById("singleSignOnProviderUrl").value.trim();
+	var clientId = document.getElementById("singleSignOnClientId").value.trim();
+	var clientSecret = document.getElementById("singleSignOnClientSecret").value.trim();
+	var redirectUri = document.getElementById("singleSignOnRedirectUri").value.trim();
+	var matchBy = document.getElementById("singleSignOnMatchBy").value;
+
+	if(providerUrl.indexOf("https://") != 0)
+	{
+		Debug.log("The Single Sign-On service address must start with https://", Debug.HIGH_PRIORITY);
+		return;
+	}
+	if(clientId == "" || redirectUri == "")
+	{
+		Debug.log("The client ID and the return address are needed.", Debug.HIGH_PRIORITY);
+		return;
+	}
+
+	selectedSecurityChoice_ = 'SingleSignOn';
+	makeServerRequest("selection=" + selectedSecurityChoice_ +
+			"&providerUrl=" + encodeURIComponent(providerUrl) +
+			"&clientId=" + encodeURIComponent(clientId) +
+			"&clientSecret=" + encodeURIComponent(clientSecret) + //empty keeps the saved one
+			"&redirectUri=" + encodeURIComponent(redirectUri) +
+			"&matchBy=" + encodeURIComponent(matchBy));
+} //end submitSingleSignOnForm()

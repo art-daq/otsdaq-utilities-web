@@ -12,6 +12,54 @@
 		color:white;
 		cursor:pointer;
 	}
+	#singleSignOnForm {
+		display:none;
+		position:fixed;
+		left:0; top:0; width:100%; height:100%;
+		background:rgba(0,0,0,0.6);
+		z-index:1000;
+		overflow:auto;
+	}
+	#singleSignOnForm .formBox {
+		width:560px;
+		max-width:90%;
+		margin:40px auto;
+		padding:20px 25px;
+		background:#4b5a78;
+		color:white;
+		border-radius:8px;
+		font-family:'Abel', sans-serif;
+		font-size:14px;
+		text-align:left;
+	}
+	#singleSignOnForm label {
+		display:block;
+		margin-top:12px;
+		font-weight:bold;
+	}
+	#singleSignOnForm input[type=text],
+	#singleSignOnForm select {
+		width:100%;
+		box-sizing:border-box;
+		padding:4px;
+	}
+	#singleSignOnForm .formNote {
+		font-size:12px;
+		color:#d5dbe8;
+	}
+	#singleSignOnForm .formButtons {
+		margin-top:18px;
+		text-align:right;
+	}
+	#singleSignOnForm .formButtons a,
+	#singleSignOnForm a.formLink {
+		display:inline-block;
+		padding:5px 15px;
+		margin-left:8px;
+		border-radius:20px;
+		background:#2f3644;
+		font-size:12px;
+	}
 </style>
 </head>
 
@@ -44,7 +92,7 @@
 
   </li>
 
-  <li style="margin-right: 0 !important; /* last square should complete the width of page */"">
+  <li>
 
   <div class="shape">
 	<div class="glow" id="DigestAccessAuthentication">
@@ -57,6 +105,25 @@
 	</div>
 	<div class="bg"></div>	<div class="base">
 		<img src="/WebPath/images/windowContentImages/SecuritySettings-Digest.png" alt="" />
+	</div>
+  </div>
+  </div>
+  </li>
+
+  <li style="margin-right: 0 !important; /* last square should complete the width of page */">
+
+  <div class="shape">
+	<div class="glow" id="SingleSignOn">
+	<a href="#" class="overlay round"></a>
+	<div class="details">
+		<span class="heading">Single Sign-On</span>
+		<hr />
+		<p>Users log in through a web Single Sign-On service as the ots account with the same username. Accounts must already exist; usernames and passwords keep working.</p>
+		<a onclick="openSingleSignOnForm()" class="button">Select</a>
+	</div>
+	<div class="bg"></div>
+	<div class="base">
+		<img src="/WebPath/images/windowContentImages/SecuritySettings-Cerberys.png" alt="" />
 	</div>
   </div>
   </div>
@@ -109,6 +176,41 @@
 
 
   </ul>
+
+  <div id="singleSignOnForm">
+	<div class="formBox">
+		<h3 style="margin-top:0">Single Sign-On settings</h3>
+		<div class="formNote">These are saved in the Gateway's LoginData/oidc.conf file.
+			The Single Sign-On service must hold the same client ID, client secret and return address.</div>
+
+		<label for="singleSignOnProviderUrl">Single Sign-On service address (must start with https://)</label>
+		<input type="text" id="singleSignOnProviderUrl" />
+
+		<label for="singleSignOnRedirectUri">Return address of this Gateway</label>
+		<input type="text" id="singleSignOnRedirectUri" />
+		<div class="formNote">The normal mode address exactly as users type it in the browser, followed by
+			/urn:xdaq-application:lid=200/OIDCCallback</div>
+
+		<label for="singleSignOnClientId">Client ID</label>
+		<input type="text" id="singleSignOnClientId" />
+
+		<label for="singleSignOnClientSecret">Client secret</label>
+		<input type="text" id="singleSignOnClientSecret" autocomplete="off" />
+		<div class="formNote"><span id="singleSignOnClientSecretNote"></span>
+			<a class="formLink" onclick="generateSingleSignOnClientSecret()">Generate</a></div>
+
+		<label for="singleSignOnMatchBy">Match the ots account by</label>
+		<select id="singleSignOnMatchBy">
+			<option value="username">username (account must already exist)</option>
+			<option value="email">email (a novice account is created when there is no match)</option>
+		</select>
+
+		<div class="formButtons">
+			<a onclick="closeSingleSignOnForm()">Cancel</a>
+			<a onclick="submitSingleSignOnForm()">Save and Select</a>
+		</div>
+	</div>
+  </div>
 </body>
 
 </html>
