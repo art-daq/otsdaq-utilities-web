@@ -1,4 +1,8 @@
 var selectedSecurityChoice_ = "";
+var SINGLE_SIGN_ON_REGISTER_REPLY = "SingleSignOnRegister:"; //same text in WizardSupervisor.cc
+var SINGLE_SIGN_ON_REGISTER_CHECK_PERIOD_MS = 3000;
+var singleSignOnIsRegistered_ = false;
+var singleSignOnRegisterWindow_ = undefined;
 var IDs_ = ['NoSecurity', 'DigestAccessAuthentication', 'SingleSignOn'];//, 'ResetSecurityUserData'];//'Kerberos','ResetSecurityUserData'];
 var selection_ = [];
 INTERVAL_ = 1;
@@ -46,10 +50,11 @@ function init()
 		"</INDENT>" +
 		"\n\t- <b>Single Sign-On:</b>\n<INDENT>" +
 		"This is Digest Access Authentication plus a 'Sign in with SSO' button on the login page. " +
-		"A user who is logged in to the Single Sign-On service gets in as the ots account with the same username, without an ots password. " +
+		"A user who is logged in to the Single Sign-On service gets in as the ots account with the same email or username, without an ots password. " +
 		"The account must already exist and be active; admin is never let in this way." +
 		"\n\n" +
-		"Selecting it asks for the address of the Single Sign-On service and the client ID and secret shared with it." +
+		"Each time Single Sign-On is saved and selected, this Gateway is registered with the Single Sign-On service (you log in there if asked). " +
+		"The default is the Fermilab service (Gateway host name must end in .fnal.gov); another institution sets the address of its own with the environment variable OTS_SSO_SERVICE_URL." +
 		"</INDENT>";
 	console.log("init()");
 	DesktopContent.tooltip("Security in the Wiz-Mode",
@@ -353,6 +358,30 @@ function editSecurityHandler(req)
 
 	console.log("req.responseText",req.responseText);
 
+	if(req.responseText.indexOf(SINGLE_SIGN_ON_REGISTER_REPLY) == 0)
+	{
+		//the Gateway registers at every save: the reply is
+		//	<register address>|<return path at this server>
+		var registerReply = req.responseText.substr(SINGLE_SIGN_ON_REGISTER_REPLY.length).split('|');
+		var registerAddress = registerReply[0] + "&return_address=" +
+			encodeURIComponent(window.location.origin + registerReply[1]);
+		if(singleSignOnRegisterWindow_ && !singleSignOnRegisterWindow_.closed)
+			singleSignOnRegisterWindow_.location.href = registerAddress;
+		else
+			singleSignOnRegisterWindow_ = window.open(registerAddress, "_blank");
+
+		document.getElementById("singleSignOnRegisterQuestion").style.display = "none";
+		document.getElementById("singleSignOnStatus").innerText =
+			"waiting for registration: finish in the window that opened.";
+		if(!singleSignOnRegisterWindow_)
+			Debug.log("The window to register this Gateway was blocked by the browser. " +
+					"Allow popups for this page and select Single Sign-On again.",
+					Debug.HIGH_PRIORITY);
+		else
+			window.setTimeout(checkSingleSignOnRegistration, SINGLE_SIGN_ON_REGISTER_CHECK_PERIOD_MS);
+		return;
+	}
+
 	if(selectedSecurityChoice_ == "DigestAccessAuthentication")
 		Debug.log("<b>Digest Access Authentication</b> was enabled successfully!" +
 				"\n\n NOTE: If this is the first time you are enabling users and passwords, " +
@@ -372,9 +401,7 @@ function editSecurityHandler(req)
 	{
 		closeSingleSignOnForm();
 		Debug.log("<b>Single Sign-On</b> was enabled successfully!" +
-				"\n\n NOTE: The Single Sign-On service must hold the same client ID, client secret " +
-				"and return address, or logins will be refused. " +
-				"Usernames and passwords keep working as with Digest Access Authentication.",
+				"\n\n NOTE: Usernames and passwords keep working as with Digest Access Authentication.",
 				Debug.INFO_PRIORITY);
 	}
 
@@ -402,31 +429,37 @@ function openSingleSignOnForm()
 				}
 
 				var otsOwner = DesktopContent.getXMLValue(req,"otsOwner") || "";
-				var providerUrl = DesktopContent.getXMLValue(req,"providerUrl") || "";
-				var clientId = DesktopContent.getXMLValue(req,"clientId") || "";
-				var redirectUri = DesktopContent.getXMLValue(req,"redirectUri") || "";
-				var matchBy = DesktopContent.getXMLValue(req,"matchBy") || "username";
-				var hasClientSecret = DesktopContent.getXMLValue(req,"hasClientSecret") == "1";
+				var matchBy = DesktopContent.getXMLValue(req,"matchBy") || "both";
 
-				//suggest values when nothing is saved yet
-				if(providerUrl == "" && otsOwner != "")
-					providerUrl = "https://otsdaq-dev.fnal.gov/deployment-login/" +
-						otsOwner + "/.well-known/openid-configuration";
-				if(clientId == "" && otsOwner != "")
-					clientId = "ots-" + otsOwner;
-				if(redirectUri == "") //normal mode is usually on the same port as wiz mode
-					redirectUri = window.location.protocol + "//" + window.location.host +
-						"/urn:xdaq-application:lid=200/OIDCCallback";
-
-				document.getElementById("singleSignOnProviderUrl").value = providerUrl;
-				document.getElementById("singleSignOnClientId").value = clientId;
-				document.getElementById("singleSignOnRedirectUri").value = redirectUri;
+				if(otsOwner == "")
+				{
+					Debug.log("Single Sign-On needs the environment variable OTS_OWNER to be set.",
+							Debug.HIGH_PRIORITY);
+					return;
+				}
+				document.getElementById("singleSignOnOwner").innerText = otsOwner;
+				document.getElementById("singleSignOnOwnerInClientId").innerText = otsOwner;
 				document.getElementById("singleSignOnMatchBy").value = matchBy;
-				document.getElementById("singleSignOnClientSecret").value = "";
-				document.getElementById("singleSignOnClientSecretNote").innerHTML =
-					hasClientSecret?
-					"A secret is saved (it is never shown). Leave empty to keep it.":
-					"No secret is saved yet.";
+
+				var serviceAddress = DesktopContent.getXMLValue(req,"serviceAddress") || "";
+				document.getElementById("singleSignOnServiceAddress").innerText = serviceAddress;
+				//the site named in the question is the host of the service address
+				var serviceHostMatch = serviceAddress.match(/^https?:\/\/([^\/:]+)/);
+				if(serviceHostMatch)
+					document.getElementById("singleSignOnRegisterSite").innerText = serviceHostMatch[1];
+
+				singleSignOnIsRegistered_ = DesktopContent.getXMLValue(req,"registered") == "1";
+				var registeredDate = DesktopContent.getXMLValue(req,"registeredDate") || "";
+				var statusText = "not registered with the Single Sign-On service yet.";
+				if(singleSignOnIsRegistered_)
+					statusText = "Single Sign-On " +
+						(DesktopContent.getXMLValue(req,"enabled") == "1"?"enabled":"not enabled") +
+						", registered " + registeredDate + ". You can re-register below.";
+				else if(DesktopContent.getXMLValue(req,"waitingForRegistration") == "1")
+					statusText = "waiting for registration (not finished). Save and Select starts it again.";
+				document.getElementById("singleSignOnStatus").innerText = statusText;
+				document.getElementById("singleSignOnFormButtons").style.display = "";
+				document.getElementById("singleSignOnRegisterQuestion").style.display = "none";
 
 				document.getElementById("singleSignOnForm").style.display = "block";
 			},
@@ -439,51 +472,76 @@ function openSingleSignOnForm()
 function closeSingleSignOnForm()
 {
 	document.getElementById("singleSignOnForm").style.display = "none";
-	document.getElementById("singleSignOnClientSecret").value = "";
 } //end closeSingleSignOnForm()
 
 //=====================================================================================
-//generateSingleSignOnClientSecret ~~
-//	fill the secret field with 64 random hex characters, shown so that it can be
-//	copied to the Single Sign-On service
-function generateSingleSignOnClientSecret()
-{
-	var randomBytes = new Uint8Array(32);
-	window.crypto.getRandomValues(randomBytes);
-	var clientSecret = "";
-	for(var i = 0; i < randomBytes.length; ++i)
-		clientSecret += (randomBytes[i] < 16?"0":"") + randomBytes[i].toString(16);
-
-	document.getElementById("singleSignOnClientSecret").value = clientSecret;
-	document.getElementById("singleSignOnClientSecretNote").innerHTML =
-		"New secret. Copy it to the Single Sign-On service before saving; it is not shown again.";
-} //end generateSingleSignOnClientSecret()
-
-//=====================================================================================
+//	every save registers this Gateway with the Single Sign-On service, so ask before sending
 function submitSingleSignOnForm()
 {
-	var providerUrl = document.getElementById("singleSignOnProviderUrl").value.trim();
-	var clientId = document.getElementById("singleSignOnClientId").value.trim();
-	var clientSecret = document.getElementById("singleSignOnClientSecret").value.trim();
-	var redirectUri = document.getElementById("singleSignOnRedirectUri").value.trim();
-	var matchBy = document.getElementById("singleSignOnMatchBy").value;
+	document.getElementById("singleSignOnFormButtons").style.display = "none";
+	document.getElementById("singleSignOnRegisterQuestion").style.display = "";
+} //end submitSingleSignOnForm()
 
-	if(providerUrl.indexOf("https://") != 0)
-	{
-		Debug.log("The Single Sign-On service address must start with https://", Debug.HIGH_PRIORITY);
-		return;
-	}
-	if(clientId == "" || redirectUri == "")
-	{
-		Debug.log("The client ID and the return address are needed.", Debug.HIGH_PRIORITY);
-		return;
-	}
+//=====================================================================================
+function sendSingleSignOnForm()
+{
+	//open the window now, during the click, so that the browser does not block it
+	singleSignOnRegisterWindow_ = window.open("", "_blank");
+
+	var matchBy = document.getElementById("singleSignOnMatchBy").value;
 
 	selectedSecurityChoice_ = 'SingleSignOn';
 	makeServerRequest("selection=" + selectedSecurityChoice_ +
-			"&providerUrl=" + encodeURIComponent(providerUrl) +
-			"&clientId=" + encodeURIComponent(clientId) +
-			"&clientSecret=" + encodeURIComponent(clientSecret) + //empty keeps the saved one
-			"&redirectUri=" + encodeURIComponent(redirectUri) +
 			"&matchBy=" + encodeURIComponent(matchBy));
-} //end submitSingleSignOnForm()
+} //end sendSingleSignOnForm()
+
+//=====================================================================================
+//checkSingleSignOnRegistration ~~
+//	while the window of the Single Sign-On service is open, ask the server whether the
+//	registration was finished
+function checkSingleSignOnRegistration()
+{
+	DesktopContent.XMLHttpRequest("Request?RequestType=getSingleSignOnSettings", "",
+			function(req, reqParam, errStr)
+			{
+				//while a registration is waiting, 'registered' can be the old registration
+				//	(the Gateway is being registered again), so it only counts when nothing is waiting
+				var waitingForRegistration = DesktopContent.getXMLValue(req,"waitingForRegistration") == "1";
+				if(!errStr && !waitingForRegistration && DesktopContent.getXMLValue(req,"registered") == "1")
+				{
+					closeSingleSignOnForm();
+					Debug.log("<b>Single Sign-On</b> was enabled successfully! " +
+							"This Gateway is registered with the Single Sign-On service." +
+							"\n\n NOTE: Usernames and passwords keep working as with Digest Access Authentication.",
+							Debug.INFO_PRIORITY);
+					selectedSecurityChoice_ = "";
+					makeServerRequest();
+					return;
+				}
+				if(!errStr && !waitingForRegistration)
+				{
+					document.getElementById("singleSignOnStatus").innerText =
+						(singleSignOnIsRegistered_?"settings saved, but not registered again (the earlier registration is kept)":
+							"not registered") +
+						"; the registration was not finished.";
+					document.getElementById("singleSignOnFormButtons").style.display = "";
+					return;
+				}
+				if(document.getElementById("singleSignOnForm").style.display != "block")
+					return; //form was closed
+				if(singleSignOnRegisterWindow_ && singleSignOnRegisterWindow_.closed)
+				{
+					document.getElementById("singleSignOnStatus").innerText =
+						(singleSignOnIsRegistered_?"settings saved, but not registered again (the earlier registration is kept)":
+							"not registered") +
+						"; the window was closed before the registration finished " +
+						"(the Single Sign-On service says why when it refuses).";
+					document.getElementById("singleSignOnFormButtons").style.display = "";
+					return;
+				}
+				window.setTimeout(checkSingleSignOnRegistration, SINGLE_SIGN_ON_REGISTER_CHECK_PERIOD_MS);
+			},
+			undefined /*reqParam*/,
+			undefined /*progressHandler*/,
+			true /*callHandlerOnErr*/);
+} //end checkSingleSignOnRegistration()

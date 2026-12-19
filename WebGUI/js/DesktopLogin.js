@@ -219,12 +219,13 @@ else {
 			//Single Sign-On section, hidden until the server reports that it is set up
 			str += "<div id='loginSingleSignOnDiv' style='display:none'>";
 			//visual divider between standard login and Single Sign-On
-			str += "<div style='margin:14px 0 10px 0; width:100%; text-align:center; " +
-				"border-top:1px solid #888; line-height:0.1em;'>" +
-				"<span style='padding:0 10px;'>or</span></div>";
-			str += "<div style='width:100%; margin-top:14px; text-align:center;'>" +
+			str += "<div style='display:flex; align-items:center; width:300px; margin:14px auto 10px auto; font-size:16px;'>" +
+				"<div style='flex:1; border-top:1px solid #888;'></div>" +
+				"<span style='padding:0 10px;'>or</span>" +
+				"<div style='flex:1; border-top:1px solid #888;'></div></div>";
+			str += "<div style='width:100%; text-align:center;'>" +
 				"<input type='button' class='DesktopDashboard-button' " +
-				"style='height:28px; padding:2px 16px; font-weight:bold; white-space:nowrap;' " +
+				"style='height:28px; padding:2px 16px; white-space:nowrap;' " +
 				"value='Sign in with SSO' title='Sign in using Single Sign-On' " +
 				"onclick='Desktop.desktop.login.attemptOidcLogin(); return false;' /></div><br />";
 			str += "</div>";
@@ -1100,7 +1101,7 @@ else {
 		//attemptOidcLogin --
 			// opens the server OIDCLogin page in a popup; the popup goes to the
 			// Single Sign-On provider and, on success, the server callback page
-			// stores the cookie code and reloads this window.
+			// stores the cookie code; this window sees that and logs in (no page reload).
 		this.attemptOidcLogin = function()
 		{
 			Debug.log("Desktop Login Prompt Attempt OIDC Single Sign-On", Debug.LOW_PRIORITY);
@@ -1111,8 +1112,11 @@ else {
 				Desktop.desktop.login.blackout(false);
 			}
 
+			//send the address this browser uses to reach the Gateway (can be a tunnel, e.g.
+			//	http://localhost:3175), so the Single Sign-On answer comes back to it
 			var singleSignOnUrl = serverOrigin_ +
-				"/urn:xdaq-application:lid=" + urnLid_ + "/OIDCLogin";
+				"/urn:xdaq-application:lid=" + urnLid_ + "/OIDCLogin?gateway_address=" +
+				encodeURIComponent(serverOrigin_ || window.location.origin);
 			var singleSignOnWindow = window.open(singleSignOnUrl, "otsOIDCLogin",
 					"width=600,height=750,menubar=no,toolbar=no,location=yes,status=no");
 			if(!singleSignOnWindow)
@@ -1121,7 +1125,20 @@ else {
 				_keepFeedbackText = true;
 				var loginFeedbackElement = document.getElementById('loginFeedbackDiv');
 				if(loginFeedbackElement) loginFeedbackElement.innerHTML = _keptFeedbackText;
+				return;
 			}
+
+			//the callback page in the popup stores the cookie code and the user (same origin
+			//	localStorage) in one step; when the new cookie code arrives, log in with it
+			//	(the cookie code is new at every login, an unchanged user gives no event)
+			var singleSignOnStorageHandler = function(storageEvent)
+			{
+				if(storageEvent.key != _cookieCodeStr || !storageEvent.newValue) return;
+				window.removeEventListener("storage", singleSignOnStorageHandler);
+				Debug.log("Single Sign-On popup stored the login cookie", Debug.LOW_PRIORITY);
+				_checkCookieLogin();
+			}; //end singleSignOnStorageHandler()
+			window.addEventListener("storage", singleSignOnStorageHandler);
 		} //end attemptOidcLogin()
 
 		//==============================================================================

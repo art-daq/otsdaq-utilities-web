@@ -21,15 +21,18 @@
 		overflow:auto;
 	}
 	#singleSignOnForm .formBox {
-		width:560px;
+		width:720px;
 		max-width:90%;
-		margin:40px auto;
+		max-height:calc(100% - 40px);
+		overflow-y:auto;
+		box-sizing:border-box;
+		margin:20px auto;
 		padding:20px 25px;
 		background:#4b5a78;
 		color:white;
 		border-radius:8px;
 		font-family:'Abel', sans-serif;
-		font-size:14px;
+		font-size:18px;
 		text-align:left;
 	}
 	#singleSignOnForm label {
@@ -42,9 +45,11 @@
 		width:100%;
 		box-sizing:border-box;
 		padding:4px;
+		font-size:16px;
 	}
 	#singleSignOnForm .formNote {
-		font-size:12px;
+		font-size:16px;
+		margin-top:8px;
 		color:#d5dbe8;
 	}
 	#singleSignOnForm .formButtons {
@@ -58,7 +63,7 @@
 		margin-left:8px;
 		border-radius:20px;
 		background:#2f3644;
-		font-size:12px;
+		font-size:16px;
 	}
 </style>
 </head>
@@ -118,7 +123,7 @@
 	<div class="details">
 		<span class="heading">Single Sign-On</span>
 		<hr />
-		<p>Users log in through a web Single Sign-On service as the ots account with the same username. Accounts must already exist; usernames and passwords keep working.</p>
+		<p>Users log in through a web Single Sign-On service as the ots account with the same email or username. Accounts must already exist; usernames and passwords keep working.</p>
 		<a onclick="openSingleSignOnForm()" class="button">Select</a>
 	</div>
 	<div class="bg"></div>
@@ -179,35 +184,36 @@
 
   <div id="singleSignOnForm">
 	<div class="formBox">
-		<h3 style="margin-top:0">Single Sign-On settings</h3>
-		<div class="formNote">These are saved in the Gateway's LoginData/oidc.conf file.
-			The Single Sign-On service must hold the same client ID, client secret and return address.</div>
-
-		<label for="singleSignOnProviderUrl">Single Sign-On service address (must start with https://)</label>
-		<input type="text" id="singleSignOnProviderUrl" />
-
-		<label for="singleSignOnRedirectUri">Return address of this Gateway</label>
-		<input type="text" id="singleSignOnRedirectUri" />
-		<div class="formNote">The normal mode address exactly as users type it in the browser, followed by
-			/urn:xdaq-application:lid=200/OIDCCallback</div>
-
-		<label for="singleSignOnClientId">Client ID</label>
-		<input type="text" id="singleSignOnClientId" />
-
-		<label for="singleSignOnClientSecret">Client secret</label>
-		<input type="text" id="singleSignOnClientSecret" autocomplete="off" />
-		<div class="formNote"><span id="singleSignOnClientSecretNote"></span>
-			<a class="formLink" onclick="generateSingleSignOnClientSecret()">Generate</a></div>
+		<h3 style="margin-top:0">Single Sign-On (SSO) Settings</h3>
+		<div class="formNote"><b>Status:</b> <span id="singleSignOnStatus"></span></div>
+		<div class="formNote">When SSO mode is enabled for your ots deployment, the Gateway uses the SSO service at
+			<b><span id="singleSignOnServiceAddress"></span></b> for the owner <b><span id="singleSignOnOwner"></span></b>,
+			with the client ID <b>ots-<span id="singleSignOnOwnerInClientId"></span></b> and its own address as the return
+			address. These values come from the environment of the running <b>ots</b>: the owner is the environment variable
+			<b>OTS_OWNER</b>. To change the default SSO service, use the environment variable <b>OTS_SSO_SERVICE_URL</b>.
+			Changing either takes a restart of <b>ots</b>, and a new service address (likely) needs a new registration.</div>
+		<div class="formNote">Each time you Save and Select, this Gateway is registered
+			with the SSO service (you log in there if asked). The Gateway host name must be one the service accepts
+			(e.g. *.fnal.gov for the Fermilab service).</div>
 
 		<label for="singleSignOnMatchBy">Match the ots account by</label>
 		<select id="singleSignOnMatchBy">
-			<option value="username">username (account must already exist)</option>
-			<option value="email">email (a novice account is created when there is no match)</option>
+			<option value="both">email first, then username</option>
+			<option value="email">email only (must match the email in an existing ots account's user settings)</option>
+			<option value="username">username only (must match an existing ots username)</option>
 		</select>
 
-		<div class="formButtons">
+		<div class="formButtons" id="singleSignOnFormButtons">
 			<a onclick="closeSingleSignOnForm()">Cancel</a>
 			<a onclick="submitSingleSignOnForm()">Save and Select</a>
+		</div>
+		<div id="singleSignOnRegisterQuestion" style="display:none">
+			<div class="formNote"><b>Are you sure you want to enable Single Sign-On? This will register this
+				Gateway with the <span id="singleSignOnRegisterSite">otsdaq.fnal.gov</span> SSO sign-in site.</b> A new window opens for it.</div>
+			<div class="formButtons">
+				<a onclick="closeSingleSignOnForm()">Cancel</a>
+				<a onclick="sendSingleSignOnForm()">Yes, enable and register</a>
+			</div>
 		</div>
 	</div>
   </div>

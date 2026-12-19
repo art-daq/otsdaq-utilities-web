@@ -842,13 +842,9 @@ Desktop.createDesktop = function (security) {
 			return;
 		}
 
-		if (name == "/User Settings/Security Settings") {
-			window_width = 730;
+		if (name == "/User Settings/Security Settings" || name == "/User Settings/Edit User Data") {
+			window_width = 1100; //three 350px choices (300px circle + 25px margins) side by side
 			window_height = 410;
-		}
-		else if (name == "/User Settings/Edit User Data") {
-			window_width = 730;
-			window_height = 730;
 		}
 		else {
 			window_width = _defaultWidth;
