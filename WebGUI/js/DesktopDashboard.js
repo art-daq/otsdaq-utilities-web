@@ -663,6 +663,7 @@ else {
 
         var _oldUserNameWithLock = "";
         var _oldOtherSubsystemsWithLock = "";
+        var _oldIsReadOnlyUser = false; //the lock icon is drawn differently for a read-only user account
         //=====================================================================================
         //if folderFocus is specified, then lock/unlock action will be on the focused subsystem, otherwise it will be on the top-level system
         this.doSetUserWithLock = function (folderFocus) {
@@ -776,13 +777,32 @@ else {
                     "\"" : "") +
                 ");";
 
+            var isReadOnlyUser = Desktop.desktop.login.isReadOnlyUser();
+
             if (_oldUserNameWithLock == usernameWithLock &&
                 _oldOtherSubsystemsWithLock == titleStr &&
+                _oldIsReadOnlyUser == isReadOnlyUser &&
                 el.style.display == "block")
                 return; //no need to re-write element
 
+            _oldIsReadOnlyUser = isReadOnlyUser;
 
             var str = "";
+
+            if ((!usernameWithLock || usernameWithLock == "") &&
+                isReadOnlyUser) {
+                //nobody has lock, and a read-only user account can never take the lock, so no click action
+                str += "<img " +
+                    "src='/WebPath/images/dashboardImages/icon-Settings-Unlock.png' " +
+                    "title='Unlocked! A read-only account can not take the ots Lock." +
+                    (titleStr ? ("\n" + titleStr) : "") +
+                    "'>";
+                el.innerHTML = str;
+                _oldUserNameWithLock = "";
+                _oldOtherSubsystemsWithLock = titleStr;
+                el.style.display = "block";
+                return;
+            }
 
             if (!usernameWithLock || usernameWithLock == "") {
                 //nobody has lock
@@ -806,7 +826,18 @@ else {
                 return;
             }
 
-            if (usernameWithLock != user) //not user so cant unlock
+            if (usernameWithLock == user && isReadOnlyUser) {
+                //this read-only user account has the lock (e.g. it was made read-only while holding the lock);
+                //	the server refuses lock requests from a read-only user account, so no click action
+                str = "<img src='/WebPath/images/dashboardImages/icon-Settings-Lock.png' " +
+                    "title='You have the ots " +
+                    (isFolderFocusOnSubsystem ? "&apos;" + Desktop.desktop.icons.getFolderFocus() +
+                        "&apos; " : "") +
+                    "Lock, but a read-only account can not release it." +
+                    (titleStr ? ("\n" + titleStr) : "") +
+                    "'>";
+            }
+            else if (usernameWithLock != user) //not user so cant unlock
                 str = "<img src='/WebPath/images/dashboardImages/icon-Settings-LockDisabled.png' " +
                     "title='User " +
                     usernameWithLock + " has the ots " +

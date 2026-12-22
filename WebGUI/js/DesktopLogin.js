@@ -128,6 +128,11 @@ else {
 				}
 				ldiv.innerHTML = tmpStr;
 				ldiv.title = "Welcome to " + _otsOwner + otsAndFolder + ", " + _displayName;
+				if(Desktop.desktop.login && Desktop.desktop.login.isReadOnlyUser())
+				{
+					ldiv.innerHTML += " (read-only)";
+					ldiv.title += " (this is a read-only account: it can view, but not change anything)";
+				}
 
 				//reset desktop based on user's permissions
 				Desktop.desktop.resetDesktop(_permissions);
@@ -211,12 +216,35 @@ else {
 			str += "<a href='#' onmouseup='Desktop.desktop.login.promptNewUser(this); return false;' style='margin:0 100px 0 50px'>New User?</a>";
 			str += "<input type='submit' class='DesktopDashboard-button' value='    Login    ' onmouseup='Desktop.desktop.login.attemptLogin();' /><br />"
 
+			//Single Sign-On section, hidden until the server reports that it is set up
+			str += "<div id='loginSingleSignOnDiv' style='display:none'>";
+			//visual divider between standard login and Single Sign-On
+			str += "<div style='display:flex; align-items:center; width:300px; margin:14px auto 10px auto; font-size:16px;'>" +
+				"<div style='flex:1; border-top:1px solid #888;'></div>" +
+				"<span style='padding:0 10px;'>or</span>" +
+				"<div style='flex:1; border-top:1px solid #888;'></div></div>";
+			str += "<div style='width:100%; text-align:center;'>" +
+				"<input type='button' class='DesktopDashboard-button' " +
+				"style='height:28px; padding:2px 16px; white-space:nowrap;' " +
+				"value='Sign in with SSO' title='Sign in using Single Sign-On' " +
+				"onclick='Desktop.desktop.login.attemptOidcLogin(); return false;' /></div><br />";
+			str += "</div>";
+
 			str += "<div id='loginFeedbackDiv'>" + (_keepFeedbackText?_keptFeedbackText:"") + "</div>";
 			_keepFeedbackText = false;
 
 			if(!window.chrome)
 				str += "<a href='http://www.google.com/chrome'>Note: ots works best in the Chrome web browser.</a>";
 			ldiv.innerHTML = str; //add login forms to page
+
+			//ask server if Single Sign-On is set up, and if so, show the button
+			Desktop.XMLHttpRequest("LoginRequest?RequestType=ssoEnabled", "",
+					function(req)
+					{
+						var singleSignOnDiv = document.getElementById('loginSingleSignOnDiv');
+						if(req && req.responseText == "1" && singleSignOnDiv)
+							singleSignOnDiv.style.display = "block";
+					}); //end ssoEnabled handler
 
 				//if rememberMe then set password as focus
 				//else set user name as focus,
@@ -974,6 +1002,32 @@ else {
 		this.getUsername = function() {return _user;}
 
 		//==============================================================================
+		//_getReservedGroupLevel ~
+		//	returns the level of a permission group from the permissions string
+		//	of the logged-in user (e.g. "allUsers: 10, readOnly: 1"), or 0 if not found
+		var _getReservedGroupLevel = function(groupName)
+		{
+			var groupArray = ("" + _permissions).split(',');
+			for(var i = 0; i < groupArray.length; ++i)
+			{
+				var groupAndLevel = groupArray[i].split(':');
+				if(groupAndLevel.length == 2 && groupAndLevel[0].trim() == groupName)
+					return groupAndLevel[1].trim() | 0;
+			}
+			return 0;
+		} //end _getReservedGroupLevel()
+		//	read-only user accounts have the reserved permission group 'readOnly'
+		this.isReadOnlyUser = function() { return _getReservedGroupLevel("readOnly") > 0; }
+		//	never-logout user accounts have the reserved permission group 'neverLogout'
+		//		(only honored when the account is also read-only)
+		this.isNeverLogoutUser = function()
+		{
+			return _getReservedGroupLevel("neverLogout") > 0 &&
+				_getReservedGroupLevel("readOnly") > 0 &&
+				_getReservedGroupLevel("allUsers") > 0;
+		} //end isNeverLogoutUser()
+
+		//==============================================================================
 		this.redrawLogin = function()
 		{
 			var ldiv = document.getElementById("Desktop-loginDiv");
@@ -1042,6 +1096,50 @@ else {
 					+"&ju="+_jumble(x[0],_sessionId)+"&jp="+_jumble(x[1],_sessionId),
 					_handleLoginAttempt);
 		} //end attemptLogin()
+
+		//==============================================================================
+		//attemptOidcLogin --
+			// opens the server OIDCLogin page in a popup; the popup goes to the
+			// Single Sign-On provider and, on success, the server callback page
+			// stores the cookie code; this window sees that and logs in (no page reload).
+		this.attemptOidcLogin = function()
+		{
+			Debug.log("Desktop Login Prompt Attempt OIDC Single Sign-On", Debug.LOW_PRIORITY);
+
+			if(Desktop.desktop.login.isBlackout())
+			{
+				Debug.log("stopSystemBlackout - assume user expects system to be back");
+				Desktop.desktop.login.blackout(false);
+			}
+
+			//send the address this browser uses to reach the Gateway (can be a tunnel, e.g.
+			//	http://localhost:3175), so the Single Sign-On answer comes back to it
+			var singleSignOnUrl = serverOrigin_ +
+				"/urn:xdaq-application:lid=" + urnLid_ + "/OIDCLogin?gateway_address=" +
+				encodeURIComponent(serverOrigin_ || window.location.origin);
+			var singleSignOnWindow = window.open(singleSignOnUrl, "otsOIDCLogin",
+					"width=600,height=750,menubar=no,toolbar=no,location=yes,status=no");
+			if(!singleSignOnWindow)
+			{
+				_keptFeedbackText = "Please allow pop-ups to use Single Sign-On.";
+				_keepFeedbackText = true;
+				var loginFeedbackElement = document.getElementById('loginFeedbackDiv');
+				if(loginFeedbackElement) loginFeedbackElement.innerHTML = _keptFeedbackText;
+				return;
+			}
+
+			//the callback page in the popup stores the cookie code and the user (same origin
+			//	localStorage) in one step; when the new cookie code arrives, log in with it
+			//	(the cookie code is new at every login, an unchanged user gives no event)
+			var singleSignOnStorageHandler = function(storageEvent)
+			{
+				if(storageEvent.key != _cookieCodeStr || !storageEvent.newValue) return;
+				window.removeEventListener("storage", singleSignOnStorageHandler);
+				Debug.log("Single Sign-On popup stored the login cookie", Debug.LOW_PRIORITY);
+				_checkCookieLogin();
+			}; //end singleSignOnStorageHandler()
+			window.addEventListener("storage", singleSignOnStorageHandler);
+		} //end attemptOidcLogin()
 
 		//==============================================================================
 		function getParameterByName(name, url)
