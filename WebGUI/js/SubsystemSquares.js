@@ -81,6 +81,13 @@ SubsystemSquares.create = function() {
 	var _fsmName, _fsmWindowName;
 	var _getStatusTimer = 0;
 
+	//for recovering from errors (server down or restarting, lost login), since this page is often always up
+	var _RETRY_PERIOD_MS = 5000; //ms, wait before retrying a failed request
+	var _ERROR_POPUP_CLOSE_MS = 30000; //ms, close an error pop-up after it has been shown this long, so it does not block the view
+	var _errorPopupShownTime = 0; //ms, when the current error pop-up content was first seen (0 when no pop-up is shown)
+	var _errorPopupContent = ""; //content of the current error pop-up, so new content restarts the close time
+	var _lastRequestErrorShown = ""; //last request error shown to the user, so it is not shown again on every retry
+
 	//////////////////////////////////////////////////
 	//////////////////////////////////////////////////
 	// end variable declaration
@@ -112,6 +119,8 @@ SubsystemSquares.create = function() {
 			else
 				_fsmWindowName = "";
 
+			window.setInterval(closeStaleErrorPopup, 1000 /*ms*/);
+
 		} //end first time landing handling
 
 		window.clearTimeout(_getStatusTimer);
@@ -126,9 +135,16 @@ SubsystemSquares.create = function() {
 
 
 		//////////////////////////////
-		function localHandleInitComplete()
+		function localHandleInitComplete(isSuccess, errorString)
 		{
 			Debug.log("localHandleInitComplete()");
+
+			if(!isSuccess)
+			{
+				retryAfterError(errorString, init);
+				return;
+			}
+			_lastRequestErrorShown = "";
 
 			//proceed with rest of init
 			createElements();
@@ -406,15 +422,27 @@ SubsystemSquares.create = function() {
 				localGetStatusHandler,/*returnHandler*/
 				0 /*reqParam*/,
 				0 /*progressHandler*/,
-				0 /*callHandlerOnErr*/,
+				true /*callHandlerOnErr*/, //to keep polling after an error
 				true /*doNotShowLoadingOverlay*/,
 				true /*targetGatewaySupervisor*/);
 
 		return;
 
 		//===========
-		function localGetStatusHandler(req)
+		function localGetStatusHandler(req, reqParam, errStr)
 		{
+			if(!req) //request failed (server down or restarting, lost login)
+			{
+				retryAfterError(errStr, getCurrentStatus);
+				return;
+			}
+			var requestErrors = DesktopContent.getXMLRequestErrors(req);
+			if(requestErrors.length)
+			{
+				retryAfterError(requestErrors.join("\n\n"), getCurrentStatus);
+				return;
+			}
+			_lastRequestErrorShown = "";
 
 			//subsystems --------------------
 			{
@@ -503,6 +531,61 @@ SubsystemSquares.create = function() {
 			}
 		}
 	} //end getCurrentStatus()
+
+	//=====================================================================================
+	//retryAfterError ~~
+	//	keep trying after a failed request, so the page recovers by itself when the server is back
+	//	(shows each new error once; closeStaleErrorPopup() closes it after a while)
+	function retryAfterError(errorString, retryFunction)
+	{
+		errorString = errorString ? ("" + errorString) : "Request failed.";
+		Debug.log("Request failed, retrying in " + (_RETRY_PERIOD_MS/1000) + " seconds. " + errorString);
+
+		if(errorString != _lastRequestErrorShown)
+		{
+			//do not repeat an error that DesktopContent already put in the pop-up (e.g. 'Login has expired.')
+			var errorFirstLine = errorString.replace(/<[^>]*>/g, "").split("\n")[0].trim();
+			var popupEl = document.getElementById(Debug._errBoxId);
+			var popupTextEl = document.getElementById(Debug._errBoxId + "-err");
+			if(!(popupEl && popupTextEl && popupEl.style.display != "none" &&
+				popupTextEl.innerText.indexOf(errorFirstLine) >= 0))
+				Debug.err(errorString + "\n\n(Retrying every " + (_RETRY_PERIOD_MS/1000) + " seconds.)");
+			_lastRequestErrorShown = errorString;
+		}
+
+		window.clearTimeout(_getStatusTimer);
+		_getStatusTimer = window.setTimeout(retryFunction, _RETRY_PERIOD_MS);
+	} //end retryAfterError()
+
+	//=====================================================================================
+	//closeStaleErrorPopup ~~
+	//	close the error pop-up once it has shown the same content for _ERROR_POPUP_CLOSE_MS,
+	//	so it does not stay on top of the always-up display (called every second)
+	function closeStaleErrorPopup()
+	{
+		var popupEl = document.getElementById(Debug._errBoxId);
+		var popupTextEl = document.getElementById(Debug._errBoxId + "-err");
+		if(!popupEl || !popupTextEl || popupEl.style.display == "none" || popupTextEl.innerHTML == "")
+		{
+			_errorPopupShownTime = 0;
+			return;
+		}
+
+		var nowTime = Date.now();
+		if(!_errorPopupShownTime || popupTextEl.innerHTML != _errorPopupContent) //new or changed content restarts the close time
+		{
+			_errorPopupShownTime = nowTime;
+			_errorPopupContent = popupTextEl.innerHTML;
+			return;
+		}
+
+		if(nowTime - _errorPopupShownTime >= _ERROR_POPUP_CLOSE_MS)
+		{
+			Debug.log("Closing the error pop-up after " + (_ERROR_POPUP_CLOSE_MS/1000) + " seconds.");
+			Debug.closeErrorPop();
+			_errorPopupShownTime = 0;
+		}
+	} //end closeStaleErrorPopup()
 
 	//=====================================================================================
 	//displayStatus ~~
@@ -1007,9 +1090,24 @@ SubsystemSquares.initSubsystemRecords = function(returnHandler)
 	DesktopContent.XMLHttpRequest("Request?RequestType=getRemoteSubsystems" +
 		"&fsmName=" + SubsystemSquares.launcher.getFsmName()
 		, "", //post data
-		function(req) //request handler
+		function(req, reqParam, errStr) //request handler
 		{
 			Debug.log("getRemoteSubsystems handler()");
+
+			//on failure, let the caller retry (returnHandler(isSuccess, errorString))
+			if(!req)
+			{
+				if(returnHandler)
+					returnHandler(false, errStr);
+				return;
+			}
+			var requestErrors = DesktopContent.getXMLRequestErrors(req);
+			if(requestErrors.length)
+			{
+				if(returnHandler)
+					returnHandler(false, requestErrors.join("\n\n"));
+				return;
+			}
 
 			//subsystems --------------------
 			{
@@ -1091,10 +1189,10 @@ SubsystemSquares.initSubsystemRecords = function(returnHandler)
 			} //end system state ----------
 
 			if(returnHandler)
-				returnHandler();
+				returnHandler(true);
 
 		}, //end request handler
-		0 /*reqParam*/, 0 /*progressHandler*/, false /*callHandlerOnErr*/,
+		0 /*reqParam*/, 0 /*progressHandler*/, true /*callHandlerOnErr*/, //so the caller can retry after an error
 		false /*doNoShowLoadingOverlay*/,
 		true /*targetGatewaySupervisor*/);
 
