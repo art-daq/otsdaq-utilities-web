@@ -544,7 +544,9 @@ SubsystemSquares.create = function() {
 		if(errorString != _lastRequestErrorShown)
 		{
 			//do not repeat an error that DesktopContent already put in the pop-up (e.g. 'Login has expired.')
-			var errorFirstLine = errorString.replace(/<[^>]*>/g, "").split("\n")[0].trim();
+			//	(get the text of the error as the pop-up shows it, i.e. without html tags; the parser does not run or load anything)
+			var errorText = (new window.DOMParser()).parseFromString(errorString, "text/html").body.textContent;
+			var errorFirstLine = errorText.trim().split("\n")[0].trim();
 			var popupEl = document.getElementById(Debug._errBoxId);
 			var popupTextEl = document.getElementById(Debug._errBoxId + "-err");
 			if(!(popupEl && popupTextEl && popupEl.style.display != "none" &&
