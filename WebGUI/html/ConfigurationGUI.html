@@ -11669,46 +11669,59 @@
 					"&tableName=" + linkInfo.pairColTable +
 					"&version=" + "-1", //get mockup
 					"",
-					function (req) {
+					function (req, reqParam, errStr) {
 
-						var err = DesktopContent.getXMLValue(req, "Error");
-						if (err) {
-							Debug.err(err);
+						//Note: a broken link (bad link table name or no matching GroupID column)
+						//	must not block editing; on any lookup failure, still open the edit box
+						//	in free-form text mode, and only log the failure (an error pop-up here
+						//	would close the edit box when the user clicks to dismiss it).
+						var groupIds = [];
+						var groupIdField;
+						var groupIdLookupFailure = "";
+						try {
+							var err = DesktopContent.getXMLValue(req, "Error");
+							if (err)
+								throw ("There were errors loading the mockup version of '" +
+									linkInfo.pairColTable + "': " + err);
+							if (errStr)
+								throw ("Request for table '" + linkInfo.pairColTable +
+									"' failed: " + errStr);
 
-							Debug.log("There were errors loading the mockup version of '" +
-								linkInfo.pairColTable + "'.\n\n" +
-								"Please see the detailed Errors below:", Debug.HIGH_PRIORITY);
+							var warns = DesktopContent.getXMLValue(req, "TableWarnings");
+							if (warns)
+								Debug.log("There were warnings found when loading table '" +
+									linkInfo.pairColTable +
+									"' (you can treat them as informational):\n\n" +
+									warns);
 
-							//try to power through
+							var colTypeEls = req.responseXML.getElementsByTagName("CurrentVersionColumnHeaders")[0].getElementsByTagName("ColumnType");
+							var colHdrs = req.responseXML.getElementsByTagName("CurrentVersionColumnHeaders")[0].getElementsByTagName("ColumnHeader");
+
+							var childLinkIndex = colType.split('-')[1];
+							Debug.log("Looking for groupID column in linked to table matching " +
+								childLinkIndex);
+
+							var groupIdCol = -1;
+							for (var i = 0; i < colTypeEls.length; ++i)
+								if (colTypeEls[i].getAttribute("value").split('-')[1] == childLinkIndex) {
+									groupIdField = colHdrs[i].getAttribute("value");
+									Debug.log("Found link groupid col " + i + " - " + groupIdField);
+									groupIdCol = i;
+									break;
+								}
+
+							if (groupIdCol == -1)
+								throw ("No matching GroupID column found in linked-to table '" +
+									linkInfo.pairColTable + "'.");
+						}
+						catch (lookupError) {
+							groupIdLookupFailure = "" + lookupError;
 						}
 
-						var warns = DesktopContent.getXMLValue(req, "TableWarnings");
-						if (warns)
-							Debug.log("There were warnings found when loading table '" +
-								linkInfo.pairColTable +
-								"' (you can treat them as informational):\n\n" +
-								warns, Debug.WARN_PRIORITY);
-
-						var colTypeEls = req.responseXML.getElementsByTagName("CurrentVersionColumnHeaders")[0].getElementsByTagName("ColumnType");
-						var colHdrs = req.responseXML.getElementsByTagName("CurrentVersionColumnHeaders")[0].getElementsByTagName("ColumnHeader");
-
-						var childLinkIndex = colType.split('-')[1];
-						Debug.log("Looking for groupID column in linked to table matching " +
-							childLinkIndex);
-
-						var groupIdCol = -1;
-						var groupIdField;
-						for (var i = 0; i < colTypeEls.length; ++i)
-							if (colTypeEls[i].getAttribute("value").split('-')[1] == childLinkIndex) {
-								groupIdField = colHdrs[i].getAttribute("value");
-								Debug.log("Found link groupid col " + i + " - " + groupIdField);
-								groupIdCol = i;
-								break;
-							}
-
-						var groupIds = [];
-						if (groupIdCol == -1) {
-							Debug.err("No matching GroupID column found at linked to table!");
+						if (groupIdLookupFailure != "") {
+							Debug.log("Link Group ID choices could not be found, so opening free-form edit: " +
+								groupIdLookupFailure);
+							localFinishGroupIdDropdown();
 						}
 						else {
 							//get unique values of the groupID field, for all records
@@ -11814,6 +11827,17 @@
 							Debug.log("Finishing up select cell handling...");
 							localFinishUpSelectCell();
 
+							//if there are no choices to pick from (e.g., broken link), start in free-form text edit
+							if (groupIdLookupFailure != "" || groupIds.length == 0) {
+								var groupIdTextBox = document.getElementById("fixedChoice-editTextBox");
+								if (groupIdTextBox) {
+									groupIdTextBox.value = _editingCellElOldValue;
+									if (groupIdLookupFailure != "")
+										groupIdTextBox.title = "Link Group ID choices could not be found: " +
+											groupIdLookupFailure;
+									handleFixedChoiceEditToggle();
+								}
+							}
 						}	//end localFinishGroupIdDropdown
 					}, //end getSpecificTable request handler
 					0, 0, true  //reqParam, progressHandler, callHandlerOnErr
