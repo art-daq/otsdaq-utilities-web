@@ -37,7 +37,7 @@ SubsystemSquares.subsystems = [];
 SubsystemSquares.system = {};
 SubsystemSquares.iterator = {};
 
-SubsystemSquares.SUBSYSTEM_FSM_MODES = ["Follow FSM", "Do Not Halt", "Only Configure"];
+SubsystemSquares.SUBSYSTEM_FSM_MODES = ["Follow FSM", "Do Not Halt", "Only Configure", "Ignore FSM"];
 
 ////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////
