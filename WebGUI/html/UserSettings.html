@@ -82,6 +82,8 @@
 		//reallyDelete(event)			//really delete the user accout
 		//lockToUsername(i, lock)
 		//showPermissionsTooltip(alwaysShow)
+		//getIconPermissionsHelpText(req)
+		//addIconGroupLevel(groupLevelsMap, groupNameCaseMap, groupName, level, caption)
 
 		/////////////////////////////////////////////////////////////////////////////////////////
 		/////////////////////////////////////////////////////////////////////////////////////////
@@ -766,6 +768,7 @@
 						"onkeydown='return handleAccountsInputKeyDown(event);'></td>";
 					htmlStr += "<td><input type='text' class='actPermInput' id='accountsPermissions" + accountIndex + "' value='" +
 						escapeHtml(_accountsArray[3][accountIndex].getAttribute('value')) + "' " +
+						"title='GROUP:LEVEL pairs separated by commas, e.g. allUsers:10, Tracker:100 (group names are case-sensitive).\nRead-only account: add readOnly:1. Read-only display that is never logged out: also add neverLogout:1.\nClick the help link above the table for the icon permissions and suggestions.' " +
 						"onkeydown='return handleAccountsInputKeyDown(event)'></td>";
 					htmlStr += "<td><a onmouseup='updateAccount(" + accountIndex + "); event.stopPropagation(); return false;'" +
 						" title='Make Account Changes'>Update</a></td>";
@@ -829,7 +832,7 @@
 			htmlStr += "<td><input type='text' id='accountsUsernameNew' value='' onkeydown='return handleAccountsInputKeyDown(event)'></td> ";
 			htmlStr += "<td><input type='text' id='accountsEmailNew' value='' onkeydown='return handleEmailInputKeyDown(event)'></td> ";
 			htmlStr += "<td><input type='text' id='accountsDisplayNameNew' value='' onkeydown='return handleAccountsInputKeyDown(event)'></td> ";
-			htmlStr += "<td><input type='text' id='accountsPermissionsNew' value='' onkeydown='return handleAccountsInputKeyDown(event)'></td> ";
+			htmlStr += "<td><input type='text' id='accountsPermissionsNew' value='' title='GROUP:LEVEL pairs separated by commas, e.g. allUsers:10, Tracker:100 (group names are case-sensitive).\nRead-only account: add readOnly:1. Read-only display that is never logged out: also add neverLogout:1.\nClick the help link above the table for the icon permissions and suggestions.' onkeydown='return handleAccountsInputKeyDown(event)'></td> ";
 			htmlStr += "<td></td><br><br>";
 			htmlStr += "</tr></table>";
 			htmlStr += "<center><div style='padding-top: 10px'><input id='newacct' type='submit' onmouseup='createNewAccount(event);' value='Create New Account'></div></center>";
@@ -1677,41 +1680,173 @@
 		//=====================================================================================
 		//=====================================================================================
 		function showPermissionsTooltip(alwaysShow) {
-			DesktopContent.tooltip(alwaysShow ? "ALWAYS" : "Password Reset and User Permissions",
-				(alwaysShow ? "<b>Help with Password Reset and User Permissions:</b>\n\n" : "") +
+
+			var helpText = (alwaysShow ? "<b>Help with Password Reset and User Permissions:</b>\n\n" : "") +
 				"Use <b>Reset Password</b> to invalidate the current password and generate a " +
 				"<b>New Account Code</b> (NAC). Each user can reset their own password, and admins can reset any user's password." +
 				"\n\n" +
 				"Now, for more on permissions..." +
 				"\n\n" +
 				"In <i>otsdaq</i>, a user's <b>permissions string</b> consists of pairs " +
-				"of <b>group names</b> and <b>permission indices</b>; each <b>GROUP:INDEX</b> pair is separated by a comma. " +
+				"of <b>group names</b> and <b>permission levels</b>; each <b>GROUP:LEVEL</b> pair is separated by a comma. " +
 				"\n\n" +
-				"The syntax looks like this: <b>GROUP:INDEX, GROUP:INDEX, ...</b>" +
+				"The syntax looks like this: <b>GROUP:LEVEL, GROUP:LEVEL, ...</b>" +
+				"\n\n" +
+				"<b>Group names are case-sensitive</b>: write them exactly as the icons and applications use them " +
+				"(e.g. <b>allUsers</b>, not <i>AllUsers</i> or <i>allusers</i>, which would be other, unknown groups). " +
+				"Spaces around names and levels are ignored. A plain number, e.g. <b>10</b>, is the same as <b>allUsers:10</b>." +
 				"\n\n" +
 				"<b>Group names</b> afford flexibility in organizing your users. " +
-				"There is one required <b>group name</b>, &quot;AllUsers.&quot; " +
+				"There is one required <b>group name</b>, <b>allUsers</b>; its level is the level for default requests, " +
+				"and <b>allUsers:0</b> makes the account inactive (it can not log in). " +
 				"All other <b>group names</b> can be made up by <i>otsdaq</i> system administrators." +
 				"\n\n" +
 				"For example, imagine a user that needs access to " +
 				"expert Tracker controls, and standard Shifter controls, but no Calorimeter access; such a user's permission string might be as follows: " +
 				"\n\n" +
-				"<TAB><b> AllUsers: 10, Tracker:100, Calorimeter:0 </b></TAB>" +
+				"<TAB><b> allUsers:10, Tracker:100, Calorimeter:0 </b></TAB>" +
 				"\n\n" +
 				"The above user, would be a 10 (i.e. <i>standard user</i>) for default requests, " +
 				"a 100 (i.e. <i>expert</i>) for Tracker requests, " +
 				"and 0 (i.e. <i>inactive</i>) for Calorimeter requests." +
 				"\n\n\n" +
-				"The expected interpretation of <b>permission index</b> values are as follows (any number from 0 to 255 is valid): " +
-				"\n\n<INDENT><b>0 := Inactive\n10 := Standard User\n100 := Expert\n255 := Admin" +
+				"The expected interpretation of <b>permission level</b> values are as follows (any number from 0 to 255 is valid): " +
+				"\n\n<INDENT><b>0 := Inactive\n1 := Novice\n10 := Standard User\n100 := Expert\n255 := Admin" +
 				"</b></INDENT>" +
+				"\n\n" +
+				"<b>Read-only accounts</b> (view everything, change nothing, can never take the ots Lock): " +
+				"add the reserved group <b>readOnly</b> with a level above 0, e.g." +
+				"\n\n<TAB><b> allUsers:10, readOnly:1 </b></TAB>\n\n" +
+				"<b>Never-logout accounts</b> (e.g. a control room display: the login never times out, survives an ots restart, " +
+				"and the browser keeps retrying while the server can not be reached): " +
+				"also add the reserved group <b>neverLogout</b>. It only works together with <b>readOnly</b> and an " +
+				"active <b>allUsers</b> level; on a normal account it is ignored. For example:" +
+				"\n\n<TAB><b> allUsers:10, readOnly:1, neverLogout:1 </b></TAB>\n\n" +
+				"Use at least <b>allUsers:10</b> if the account should be able to view the configuration (the Configuration GUI needs level 10 even to read). " +
+				"To end a never-logout login: remove the group, or set <b>allUsers:0</b>, or delete the account. " +
+				"The reserved names are case-sensitive too: <b>readOnly</b> and <b>neverLogout</b>." +
+				"\n\n" +
+				"<b>Desktop icons</b>: each icon has its own permissions string. A user sees an icon if, for at least one group of the icon, " +
+				"the user's level in that same group is at least the icon's level for that group (an icon level of 0 blocks that group)." +
 				"\n\n" +
 				"On the server side, system administrators must setup <b>Application Supervisor</b> request handling for custom <b>group names</b> to be effective. " +
 				"<b>Application Supervisor properties</b> can be created in the <b>configuration tree</b> to override default request handling settings. " +
 				"<b>Front-End Macros</b> also have a <b>permissions string</b> which must be setup by the plugin creators in the source code." +
-				"");
+				"";
+
+			if (!alwaysShow) {
+				DesktopContent.tooltip("Password Reset and User Permissions", helpText);
+				return;
+			}
+
+			//help was clicked, so also show the permissions of every desktop icon, with suggested account permissions
+			DesktopContent.XMLHttpRequest("Request?RequestType=getDesktopIconPermissions",
+				"", function (req) {
+					var iconHelpText = "";
+					try {
+						iconHelpText = getIconPermissionsHelpText(req);
+					}
+					catch (error) {
+						Debug.log("Could not get the desktop icon permissions: " + error, Debug.WARN_PRIORITY);
+					}
+					DesktopContent.tooltip("ALWAYS", helpText + iconHelpText);
+				}, 0 /*reqParam*/, 0 /*progressHandler*/, true /*callHandlerOnErr*/);
 
 		} //end showPermissionsTooltip()
+
+		//=====================================================================================
+		//getIconPermissionsHelpText ~
+		//	from the getDesktopIconPermissions response, list each desktop icon's permissions
+		//	and suggest account permissions strings that match the icons.
+		//	(uses the same rules as the server: pairs separated by ',' '|' or '&',
+		//	a plain number means allUsers, and a level of 0 blocks that group)
+		function getIconPermissionsHelpText(req) {
+			if (!req || !req.responseXML) return "";
+
+			var captionElements = req.responseXML.getElementsByTagName("icon_caption");
+			var folderPathElements = req.responseXML.getElementsByTagName("icon_folder_path");
+			var permissionsElements = req.responseXML.getElementsByTagName("icon_permissions");
+			if (!captionElements.length) return "";
+
+			var iconLines = "";
+			var groupLevelsMap = {}; //groupName -> { icons: [captions], highestLevel: level }
+			var groupNameCaseMap = {}; //lower case groupName -> [groupNames], to point out names that differ only in case
+
+			for (var i = 0; i < captionElements.length; ++i) {
+				var caption = captionElements[i].getAttribute('value');
+				var folderPath = folderPathElements[i] ? folderPathElements[i].getAttribute('value') : "";
+				var permissionsString = permissionsElements[i] ? permissionsElements[i].getAttribute('value') : "";
+
+				iconLines += "<TAB><b>" + escapeHtml(caption) + "</b>" +
+					(folderPath ? " (in folder " + escapeHtml(folderPath) + ")" : "") +
+					": " + escapeHtml(permissionsString) + "</TAB>\n";
+
+				var permissionPairs = String(permissionsString).split(/[,|&]/);
+				var foundPair = false;
+				for (var j = 0; j < permissionPairs.length; ++j) {
+					var pairParts = permissionPairs[j].split(":");
+					if (pairParts.length != 2) continue;
+					var groupName = pairParts[0].trim();
+					var level = parseInt(pairParts[1].trim()) | 0;
+					if (!groupName) continue;
+					foundPair = true;
+					addIconGroupLevel(groupLevelsMap, groupNameCaseMap, groupName, level, caption);
+				}
+				if (!foundPair) //a plain number means allUsers
+					addIconGroupLevel(groupLevelsMap, groupNameCaseMap, "allUsers",
+						parseInt(String(permissionsString).trim()) | 0, caption);
+			} //end icon loop
+
+			var helpText = "\n\n<b>Permissions of the Desktop icons of this Gateway</b> " +
+				"(icons inside a remote subsystem folder are set by that subsystem):\n\n" + iconLines;
+
+			//suggestions
+			var allUsersLevel = 10; //standard user
+			var groupNames = Object.keys(groupLevelsMap).sort();
+			var suggestionLines = "<TAB><b>allUsers:10</b> -- standard user (shifter)</TAB>\n";
+			var everyIconPairs = [];
+			for (var i = 0; i < groupNames.length; ++i) {
+				var groupInfo = groupLevelsMap[groupNames[i]];
+				if (!groupInfo.highestLevel) continue; //only blocks access
+				everyIconPairs.push(groupNames[i] + ":" + groupInfo.highestLevel);
+				if (groupNames[i] == "allUsers") continue;
+				suggestionLines += "<TAB><b>allUsers:" + allUsersLevel + ", " + escapeHtml(groupNames[i]) + ":" + groupInfo.highestLevel +
+					"</b> -- also sees: " + escapeHtml(groupInfo.icons.join(", ")) + "</TAB>\n";
+			}
+			if (everyIconPairs.length)
+				suggestionLines += "<TAB><b>" + escapeHtml(everyIconPairs.join(", ")) + "</b> -- sees every icon above</TAB>\n";
+			suggestionLines += "<TAB><b>allUsers:10, readOnly:1</b> -- read-only account</TAB>\n";
+			suggestionLines += "<TAB><b>allUsers:10, readOnly:1, neverLogout:1</b> -- read-only display that is never logged out</TAB>\n";
+
+			helpText += "\n<b>Suggested account permissions</b> (from the groups and levels the icons use):\n\n" + suggestionLines;
+
+			//warn about group names that differ only in case (they are different groups)
+			var caseWarnings = "";
+			for (var lowerCaseName in groupNameCaseMap)
+				if (groupNameCaseMap[lowerCaseName].length > 1)
+					caseWarnings += "<TAB>" + escapeHtml(groupNameCaseMap[lowerCaseName].join(", ")) + "</TAB>\n";
+			if (caseWarnings)
+				helpText += "\n<b>Note</b>: these icon group names differ only in upper/lower case, so they are different groups:\n\n" + caseWarnings;
+
+			return helpText;
+		} //end getIconPermissionsHelpText()
+
+		//=====================================================================================
+		function addIconGroupLevel(groupLevelsMap, groupNameCaseMap, groupName, level, caption) {
+			if (!groupLevelsMap[groupName])
+				groupLevelsMap[groupName] = { icons: [], highestLevel: 0 };
+			if (level > 0) {
+				groupLevelsMap[groupName].icons.push(caption);
+				if (level > groupLevelsMap[groupName].highestLevel)
+					groupLevelsMap[groupName].highestLevel = level;
+			}
+
+			var lowerCaseName = groupName.toLowerCase();
+			if (!groupNameCaseMap[lowerCaseName])
+				groupNameCaseMap[lowerCaseName] = [];
+			if (groupNameCaseMap[lowerCaseName].indexOf(groupName) < 0)
+				groupNameCaseMap[lowerCaseName].push(groupName);
+		} //end addIconGroupLevel()
 
 	</script>
 
