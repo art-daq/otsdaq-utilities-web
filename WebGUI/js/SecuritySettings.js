@@ -448,6 +448,20 @@ function openSingleSignOnForm()
 				if(serviceHostMatch)
 					document.getElementById("singleSignOnRegisterSite").innerText = serviceHostMatch[1];
 
+				//the question names the addresses that get registered: the Context address of the
+				//	Gateway and the address this page is open at (the website keeps the address of
+				//	this page only when it is a full host name: not localhost, a short name or an IP address)
+				var registerAddresses = [];
+				var gatewayContextAddress = DesktopContent.getXMLValue(req,"gatewayContextAddress") || "";
+				if(gatewayContextAddress != "")
+					registerAddresses.push(gatewayContextAddress.replace(/\/+$/,""));
+				if(window.location.hostname.indexOf(".") > 0 &&
+						!/^[0-9.]+$/.test(window.location.hostname) &&
+						registerAddresses.indexOf(window.location.origin) < 0)
+					registerAddresses.push(window.location.origin);
+				document.getElementById("singleSignOnRegisterAddresses").innerText =
+					registerAddresses.length?" (" + registerAddresses.join(" and ") + ")":"";
+
 				singleSignOnIsRegistered_ = DesktopContent.getXMLValue(req,"registered") == "1";
 				var registeredDate = DesktopContent.getXMLValue(req,"registeredDate") || "";
 				var statusText = "not registered with the Single Sign-On service yet.";
