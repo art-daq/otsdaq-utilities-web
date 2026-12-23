@@ -1112,8 +1112,8 @@ else {
 				Desktop.desktop.login.blackout(false);
 			}
 
-			//send the address this browser uses to reach the Gateway (can be a tunnel, e.g.
-			//	http://localhost:3175), so the Single Sign-On answer comes back to it
+			//send the address this browser uses to reach the Gateway (can differ from the
+			//	Gateway's Context address), so the Single Sign-On answer comes back to it
 			var singleSignOnUrl = serverOrigin_ +
 				"/urn:xdaq-application:lid=" + urnLid_ + "/OIDCLogin?gateway_address=" +
 				encodeURIComponent(serverOrigin_ || window.location.origin);

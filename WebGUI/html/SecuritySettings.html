@@ -194,7 +194,9 @@
 			Changing either takes a restart of <b>ots</b>, and a new service address (likely) needs a new registration.</div>
 		<div class="formNote">Each time you Save and Select, this Gateway is registered
 			with the SSO service (you log in there if asked). The Gateway host name must be one the service accepts
-			(e.g. *.fnal.gov for the Fermilab service).</div>
+			(e.g. *.fnal.gov for the Fermilab service). SSO login then works only from a browser that opens the Gateway
+			at its Context address or at the address this page is open at now (not localhost): Save and Select
+			from the address people will use.</div>
 
 		<label for="singleSignOnMatchBy">Match the ots account by</label>
 		<select id="singleSignOnMatchBy">
