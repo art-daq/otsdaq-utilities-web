@@ -272,6 +272,7 @@ else {
 					else if((e.keyCode >= 48 && e.keyCode <= 57) || //accept numbers and shifted numbers
 						(e.keyCode >= 96 && e.keyCode <= 105) ||	//accept keypad numbers
 						(e.keyCode >= 65 && e.keyCode <= 90) || //accept letters and shifted letters
+						(e.key == "-" && this.id == "loginInput0") || //accept dash in the username (not underscore)
 						e.keyCode == 46 || e.keyCode == 8 || //delete, backspace
 						e.keyCode == 35 || e.keyCode == 36 ||  //home and end
 						(e.keyCode >= 37 && e.keyCode <= 40)) { //arrows are accepted
@@ -1112,8 +1113,8 @@ else {
 				Desktop.desktop.login.blackout(false);
 			}
 
-			//send the address this browser uses to reach the Gateway (can be a tunnel, e.g.
-			//	http://localhost:3175), so the Single Sign-On answer comes back to it
+			//send the address this browser uses to reach the Gateway (can differ from the
+			//	Gateway's Context address), so the Single Sign-On answer comes back to it
 			var singleSignOnUrl = serverOrigin_ +
 				"/urn:xdaq-application:lid=" + urnLid_ + "/OIDCLogin?gateway_address=" +
 				encodeURIComponent(serverOrigin_ || window.location.origin);
@@ -1136,7 +1137,20 @@ else {
 				if(storageEvent.key != _cookieCodeStr || !storageEvent.newValue) return;
 				window.removeEventListener("storage", singleSignOnStorageHandler);
 				Debug.log("Single Sign-On popup stored the login cookie", Debug.LOW_PRIORITY);
-				_checkCookieLogin();
+
+				//the session ID of this page expires at the server after a few minutes, so a login
+				//	page that sat for a long time gets a new one before logging in with the cookie
+				_uid = _getUniqueUserId();
+				Desktop.XMLHttpRequest("LoginRequest?RequestType=sessionId",
+						"uuid="+_uid,
+						function(req)
+						{
+							if(req && req.responseText.length == _DEFAULT_SESSION_STRING_LEN)
+								_sessionId = req.responseText;
+							else
+								Debug.log("No new session ID for the Single Sign-On login", Debug.LOW_PRIORITY);
+							_checkCookieLogin();
+						}); //end sessionId handler
 			}; //end singleSignOnStorageHandler()
 			window.addEventListener("storage", singleSignOnStorageHandler);
 		} //end attemptOidcLogin()
